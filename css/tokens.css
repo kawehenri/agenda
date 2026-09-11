@@ -1,0 +1,50 @@
+:root {
+  /* Surfaces */
+  --bg-top: #f7f5f2;
+  --bg-bottom: #ebe8e2;
+  --surface: rgba(255, 255, 255, 0.55);
+  --surface-strong: #fffcf8;
+  --ink: #1a1a1a;
+  --ink-muted: #5c5a56;
+  --ink-faint: #8a8680;
+  --line: rgba(26, 26, 26, 0.1);
+  --line-strong: rgba(26, 26, 26, 0.18);
+  --accent: #2f5d50;
+  --accent-soft: rgba(47, 93, 80, 0.12);
+  --accent-hover: #264a40;
+  --danger: #8b3a3a;
+  --danger-soft: rgba(139, 58, 58, 0.1);
+  --past: #9a9690;
+  --focus-ring: rgba(47, 93, 80, 0.45);
+
+  /* Type */
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-body: "Source Sans 3", "Segoe UI", sans-serif;
+  --fs-xs: 0.8125rem;
+  --fs-sm: 0.9375rem;
+  --fs-base: 1.0625rem;
+  --fs-md: 1.1875rem;
+  --fs-lg: 1.5rem;
+  --fs-xl: 1.875rem;
+  --fs-2xl: clamp(1.75rem, 4vw, 2.25rem);
+  --lh-tight: 1.2;
+  --lh-body: 1.5;
+
+  /* Space */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --shadow-soft: 0 1px 0 rgba(26, 26, 26, 0.04), 0 8px 24px rgba(26, 26, 26, 0.04);
+  --content-max: 46rem;
+  --header-h: 4.5rem;
+  --nav-h: 3.75rem;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur: 180ms;
+}
