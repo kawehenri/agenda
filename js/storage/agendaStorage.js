@@ -6,6 +6,25 @@ const VERSION = 1;
 
 const CATEGORIES = ["Pessoal", "Trabalho", "Estudos", "Treino", "Compromisso", "Outro"];
 
+/** @typedef {'pendente'|'em_andamento'|'em_atraso'|'concluida'|'cancelada'} EventStatus */
+
+const STATUSES = /** @type {const} */ ([
+  "pendente",
+  "em_andamento",
+  "em_atraso",
+  "concluida",
+  "cancelada",
+]);
+
+/** @type {Record<EventStatus, string>} */
+const STATUS_LABELS = {
+  pendente: "Pendente",
+  em_andamento: "Em andamento",
+  em_atraso: "Em atraso",
+  concluida: "Concluída",
+  cancelada: "Cancelada",
+};
+
 /** @typedef {{
  *  id: string,
  *  title: string,
@@ -14,6 +33,7 @@ const CATEGORIES = ["Pessoal", "Trabalho", "Estudos", "Treino", "Compromisso", "
  *  endTime: string|null,
  *  description: string,
  *  category: string,
+ *  status: EventStatus,
  *  completed: boolean,
  *  createdAt: string,
  *  updatedAt: string
@@ -24,6 +44,56 @@ let lastStorageWarning = null;
 
 export function getCategories() {
   return [...CATEGORIES];
+}
+
+export function getStatuses() {
+  return [...STATUSES];
+}
+
+/** @param {string} status */
+export function getStatusLabel(status) {
+  return STATUS_LABELS[/** @type {EventStatus} */ (status)] || STATUS_LABELS.pendente;
+}
+
+/** @param {string} status */
+export function statusSortRank(status) {
+  switch (status) {
+    case "em_atraso":
+      return 0;
+    case "em_andamento":
+      return 1;
+    case "pendente":
+      return 2;
+    case "concluida":
+      return 3;
+    case "cancelada":
+      return 4;
+    default:
+      return 2;
+  }
+}
+
+/** @param {string} value @returns {value is EventStatus} */
+export function isValidStatus(value) {
+  return STATUSES.includes(/** @type {EventStatus} */ (value));
+}
+
+/** @param {AgendaEvent| { status?: string, completed?: boolean }} event */
+export function isInactiveStatus(event) {
+  const status = resolveStatus(event);
+  return status === "concluida" || status === "cancelada";
+}
+
+/**
+ * @param {{ status?: unknown, completed?: unknown }} e
+ * @returns {EventStatus}
+ */
+function resolveStatus(e) {
+  if (typeof e.status === "string" && isValidStatus(e.status)) {
+    return e.status;
+  }
+  if (e.completed === true) return "concluida";
+  return "pendente";
 }
 
 export function consumeStorageWarning() {
@@ -66,6 +136,8 @@ function sanitizeEvent(raw) {
   let category = String(e.category ?? "Pessoal").trim() || "Pessoal";
   if (!CATEGORIES.includes(category)) category = "Outro";
 
+  const status = resolveStatus(e);
+
   return {
     id: typeof e.id === "string" && e.id ? e.id : createId(),
     title,
@@ -74,7 +146,8 @@ function sanitizeEvent(raw) {
     endTime,
     description: String(e.description ?? "").trim(),
     category,
-    completed: Boolean(e.completed),
+    status,
+    completed: status === "concluida",
     createdAt: typeof e.createdAt === "string" ? e.createdAt : nowISO(),
     updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : nowISO(),
   };
@@ -82,7 +155,7 @@ function sanitizeEvent(raw) {
 
 /**
  * @param {string} raw
- * @returns {{ store: ReturnType<typeof emptyStore>, recovered: boolean, dropped: number }}
+ * @returns {{ store: ReturnType<typeof emptyStore>, recovered: boolean, dropped: number, migrated: boolean }}
  */
 function parseStore(raw) {
   let parsed;
@@ -98,7 +171,7 @@ function parseStore(raw) {
       type: "corrupt",
       message: "Os dados salvos estavam corrompidos. Sua agenda foi reiniciada com segurança.",
     };
-    return { store: emptyStore(), recovered: true, dropped: 0 };
+    return { store: emptyStore(), recovered: true, dropped: 0, migrated: false };
   }
 
   if (!parsed || typeof parsed !== "object") {
@@ -106,7 +179,7 @@ function parseStore(raw) {
       type: "corrupt",
       message: "Formato de dados inválido. Agenda reiniciada.",
     };
-    return { store: emptyStore(), recovered: true, dropped: 0 };
+    return { store: emptyStore(), recovered: true, dropped: 0, migrated: false };
   }
 
   const list = Array.isArray(parsed.events) ? parsed.events : Array.isArray(parsed) ? parsed : null;
@@ -115,12 +188,20 @@ function parseStore(raw) {
       type: "corrupt",
       message: "Não foi possível ler os eventos. Agenda reiniciada.",
     };
-    return { store: emptyStore(), recovered: true, dropped: 0 };
+    return { store: emptyStore(), recovered: true, dropped: 0, migrated: false };
   }
 
   const events = [];
   let dropped = 0;
+  let migrated = false;
   for (const item of list) {
+    if (
+      item &&
+      typeof item === "object" &&
+      !isValidStatus(/** @type {Record<string, unknown>} */ (item).status)
+    ) {
+      migrated = true;
+    }
     const clean = sanitizeEvent(item);
     if (clean) events.push(clean);
     else dropped += 1;
@@ -137,6 +218,7 @@ function parseStore(raw) {
     store: { version: VERSION, events },
     recovered: false,
     dropped,
+    migrated,
   };
 }
 
@@ -156,8 +238,8 @@ function readStore() {
     return emptyStore();
   }
 
-  const { store, recovered, dropped } = parseStore(raw);
-  if (recovered || dropped > 0 || store.version !== VERSION) {
+  const { store, recovered, dropped, migrated } = parseStore(raw);
+  if (recovered || dropped > 0 || migrated || store.version !== VERSION) {
     writeStore(store);
   }
   return store;
@@ -255,10 +337,21 @@ export function toggleComplete(id) {
   const store = readStore();
   const event = store.events.find((e) => e.id === id);
   if (!event) throw new Error("Evento não encontrado.");
-  event.completed = !event.completed;
+  const nextStatus = event.status === "concluida" ? "pendente" : "concluida";
+  event.status = nextStatus;
+  event.completed = nextStatus === "concluida";
   event.updatedAt = nowISO();
   const ok = writeStore(store);
   return { ok, event: { ...event } };
+}
+
+/**
+ * @param {string} id
+ * @param {string} status
+ */
+export function setStatus(id, status) {
+  if (!isValidStatus(status)) throw new Error("Status inválido.");
+  return updateEvent(id, { status });
 }
 
 /**
@@ -310,4 +403,4 @@ export function exportPayload() {
   };
 }
 
-export { STORAGE_KEY, VERSION };
+export { STORAGE_KEY, VERSION, STATUS_LABELS };

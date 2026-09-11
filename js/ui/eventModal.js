@@ -1,4 +1,4 @@
-import { getCategories } from "../storage/agendaStorage.js";
+import { getCategories, getStatuses, getStatusLabel, isValidStatus } from "../storage/agendaStorage.js";
 import { todayISO, isValidDateISO, isValidTime } from "../dateUtils.js";
 import { escapeHtml } from "./toast.js";
 
@@ -14,6 +14,7 @@ export function openEventModal(options) {
   const { event = null, defaultDate = todayISO(), onSave, onDelete } = options;
   const isEdit = Boolean(event);
   const categories = getCategories();
+  const statuses = getStatuses();
   const root = document.getElementById("modal-root");
   if (!root) return;
 
@@ -24,13 +25,20 @@ export function openEventModal(options) {
     endTime: event?.endTime ?? "",
     description: event?.description ?? "",
     category: event?.category ?? "Pessoal",
-    completed: Boolean(event?.completed),
+    status: event?.status && isValidStatus(event.status) ? event.status : event?.completed ? "concluida" : "pendente",
   };
 
   const categoryOptions = categories
     .map(
       (c) =>
         `<option value="${escapeHtml(c)}" ${c === values.category ? "selected" : ""}>${escapeHtml(c)}</option>`
+    )
+    .join("");
+
+  const statusOptions = statuses
+    .map(
+      (s) =>
+        `<option value="${escapeHtml(s)}" ${s === values.status ? "selected" : ""}>${escapeHtml(getStatusLabel(s))}</option>`
     )
     .join("");
 
@@ -63,13 +71,15 @@ export function openEventModal(options) {
           <label for="field-desc">Descrição</label>
           <textarea id="field-desc" name="description" maxlength="500">${escapeHtml(values.description)}</textarea>
         </div>
-        <div class="field">
-          <label for="field-category">Categoria</label>
-          <select id="field-category" name="category">${categoryOptions}</select>
-        </div>
-        <div class="field field--check">
-          <input id="field-completed" name="completed" type="checkbox" ${values.completed ? "checked" : ""} />
-          <label for="field-completed">Concluído</label>
+        <div class="field-row">
+          <div class="field">
+            <label for="field-category">Categoria</label>
+            <select id="field-category" name="category">${categoryOptions}</select>
+          </div>
+          <div class="field">
+            <label for="field-status">Status</label>
+            <select id="field-status" name="status">${statusOptions}</select>
+          </div>
         </div>
         <p class="form-error" id="form-error" hidden></p>
         <div class="modal__actions ${isEdit ? "modal__actions--split" : ""}">
@@ -123,7 +133,7 @@ export function openEventModal(options) {
     const endRaw = String(fd.get("endTime") || "").trim();
     const description = String(fd.get("description") || "").trim();
     const category = String(fd.get("category") || "Pessoal");
-    const completed = /** @type {HTMLInputElement} */ (form.querySelector("#field-completed")).checked;
+    const status = String(fd.get("status") || "pendente");
 
     if (!title) {
       showError("Informe um título.");
@@ -131,6 +141,10 @@ export function openEventModal(options) {
     }
     if (!isValidDateISO(date)) {
       showError("Data inválida.");
+      return;
+    }
+    if (!isValidStatus(status)) {
+      showError("Status inválido.");
       return;
     }
     const startTime = startRaw || null;
@@ -155,7 +169,8 @@ export function openEventModal(options) {
       endTime: startTime ? endTime : null,
       description,
       category,
-      completed,
+      status,
+      completed: status === "concluida",
     });
     close();
   });

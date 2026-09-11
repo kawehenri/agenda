@@ -118,6 +118,15 @@ export function toggleComplete(id) {
   refreshEvents();
 }
 
+/**
+ * @param {string} id
+ * @param {string} status
+ */
+export function setStatus(id, status) {
+  agendaStorage.setStatus(id, status);
+  refreshEvents();
+}
+
 /** @param {unknown} data */
 export function mergeBackup(data) {
   const result = agendaStorage.mergeFromBackup(data);

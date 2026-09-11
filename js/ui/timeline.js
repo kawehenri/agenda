@@ -1,4 +1,5 @@
 import { compareEvents, isNowBetween, isPastEvent, todayISO } from "../dateUtils.js";
+import { getStatusLabel, isInactiveStatus } from "../storage/agendaStorage.js";
 import { escapeHtml } from "./toast.js";
 
 /**
@@ -27,13 +28,20 @@ export function renderTimeline(container, events, selectedDate, handlers, now = 
 
   const items = appointments
     .map((e) => {
+      const done = e.status === "concluida";
+      const cancelled = e.status === "cancelada";
       const past = isSelectedToday && isPastEvent(e.date, e.startTime, e.endTime, now);
       const current =
-        isSelectedToday && !e.completed && isNowBetween(e.date, e.startTime, e.endTime, now);
+        isSelectedToday && !isInactiveStatus(e) && isNowBetween(e.date, e.startTime, e.endTime, now);
+      const dimPast = past && e.status !== "em_atraso" && e.status !== "em_andamento";
       const classes = [
         "timeline__item",
-        past || e.completed ? "is-past" : "",
-        e.completed ? "is-completed" : "",
+        `status-${e.status}`,
+        dimPast || done || cancelled ? "is-past" : "",
+        done ? "is-completed" : "",
+        cancelled ? "is-cancelled" : "",
+        e.status === "em_atraso" ? "is-overdue" : "",
+        e.status === "em_andamento" ? "is-in-progress" : "",
         current ? "is-now" : "",
       ]
         .filter(Boolean)
@@ -52,8 +60,9 @@ export function renderTimeline(container, events, selectedDate, handlers, now = 
                 ${e.description ? `<p class="timeline__desc">${escapeHtml(e.description)}</p>` : ""}
                 <div class="timeline__meta">
                   <span class="category-pill">${escapeHtml(e.category)}</span>
+                  <span class="status-pill status-pill--${escapeHtml(e.status)}">${escapeHtml(getStatusLabel(e.status))}</span>
                   <label class="field--check" style="gap:0.35rem">
-                    <input type="checkbox" class="task-item__check" data-action="toggle" ${e.completed ? "checked" : ""} aria-label="Concluído" />
+                    <input type="checkbox" class="task-item__check" data-action="toggle" ${done ? "checked" : ""} aria-label="Concluído" />
                     <span style="font-size:0.75rem;color:var(--ink-faint)">Feito</span>
                   </label>
                 </div>

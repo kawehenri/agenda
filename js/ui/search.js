@@ -1,4 +1,5 @@
 import { compareEvents, formatDisplayDate } from "../dateUtils.js";
+import { getStatusLabel } from "../storage/agendaStorage.js";
 import { escapeHtml } from "./toast.js";
 
 /**
@@ -10,7 +11,8 @@ export function filterEvents(events, query) {
   if (!q) return [];
   return events
     .filter((e) => {
-      const hay = `${e.title} ${e.description} ${e.category}`.toLowerCase();
+      const statusLabel = getStatusLabel(e.status);
+      const hay = `${e.title} ${e.description} ${e.category} ${statusLabel} ${e.status}`.toLowerCase();
       return hay.includes(q);
     })
     .sort((a, b) => {
@@ -52,7 +54,10 @@ export function renderSearchResults(container, events, query, handlers) {
         <button type="button" class="search-results__item" data-id="${escapeHtml(e.id)}">
           <span class="search-results__date">${escapeHtml(formatDisplayDate(e.date))}</span>
           <span>${escapeHtml(e.title)}${escapeHtml(time)}</span>
-          <span class="list-row__meta">${escapeHtml(e.category)}</span>
+          <span class="list-row__meta">
+            ${escapeHtml(e.category)}
+            · <span class="status-pill status-pill--${escapeHtml(e.status)}">${escapeHtml(getStatusLabel(e.status))}</span>
+          </span>
         </button>
       `;
     })

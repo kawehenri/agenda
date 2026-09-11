@@ -16,6 +16,11 @@
   --danger-soft: rgba(139, 58, 58, 0.1);
   --past: #9a9690;
   --focus-ring: rgba(47, 93, 80, 0.45);
+  --status-overdue: #8b3a3a;
+  --status-overdue-soft: rgba(139, 58, 58, 0.12);
+  --status-progress: #2f5d50;
+  --status-progress-soft: rgba(47, 93, 80, 0.12);
+  --status-cancelled: #8a8680;
 
   /* Type */
   --font-display: "Fraunces", Georgia, "Times New Roman", serif;

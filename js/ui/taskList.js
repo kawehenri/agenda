@@ -1,3 +1,4 @@
+import { getStatusLabel, statusSortRank } from "../storage/agendaStorage.js";
 import { escapeHtml } from "./toast.js";
 
 /**
@@ -10,7 +11,8 @@ export function renderTaskList(container, events, selectedDate, handlers) {
   const tasks = events
     .filter((e) => e.date === selectedDate && !e.startTime)
     .sort((a, b) => {
-      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      const rank = statusSortRank(a.status) - statusSortRank(b.status);
+      if (rank !== 0) return rank;
       return a.title.localeCompare(b.title, "pt-BR");
     });
 
@@ -25,16 +27,31 @@ export function renderTaskList(container, events, selectedDate, handlers) {
   }
 
   const items = tasks
-    .map(
-      (e) => `
-      <li class="task-item ${e.completed ? "is-completed" : ""}" data-id="${escapeHtml(e.id)}">
-        <input type="checkbox" class="task-item__check" data-action="toggle" ${e.completed ? "checked" : ""} aria-label="Marcar concluída" />
+    .map((e) => {
+      const done = e.status === "concluida";
+      const classes = [
+        "task-item",
+        `status-${e.status}`,
+        done ? "is-completed" : "",
+        e.status === "cancelada" ? "is-cancelled" : "",
+        e.status === "em_atraso" ? "is-overdue" : "",
+        e.status === "em_andamento" ? "is-in-progress" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      return `
+      <li class="${classes}" data-id="${escapeHtml(e.id)}">
+        <input type="checkbox" class="task-item__check" data-action="toggle" ${done ? "checked" : ""} aria-label="Marcar concluída" />
         <div class="task-item__content">
           <div class="timeline__title-row">
             <div>
               <div class="task-item__title">${escapeHtml(e.title)}</div>
               ${e.description ? `<p class="task-item__desc">${escapeHtml(e.description)}</p>` : ""}
-              <span class="category-pill">${escapeHtml(e.category)}</span>
+              <div class="timeline__meta">
+                <span class="category-pill">${escapeHtml(e.category)}</span>
+                <span class="status-pill status-pill--${escapeHtml(e.status)}">${escapeHtml(getStatusLabel(e.status))}</span>
+              </div>
             </div>
             <div class="event-actions">
               <button type="button" data-action="edit">Editar</button>
@@ -43,8 +60,8 @@ export function renderTaskList(container, events, selectedDate, handlers) {
           </div>
         </div>
       </li>
-    `
-    )
+    `;
+    })
     .join("");
 
   container.innerHTML = `

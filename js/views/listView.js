@@ -1,4 +1,5 @@
 import { compareEvents, formatLongDate, formatWeekday, todayISO } from "../dateUtils.js";
+import { getStatusLabel, statusSortRank } from "../storage/agendaStorage.js";
 import { escapeHtml } from "../ui/toast.js";
 
 /**
@@ -17,6 +18,8 @@ export function renderListView(root, ctx) {
     .filter((e) => e.date >= today)
     .sort((a, b) => {
       if (a.date !== b.date) return a.date.localeCompare(b.date);
+      const rank = statusSortRank(a.status) - statusSortRank(b.status);
+      if (rank !== 0) return rank;
       return compareEvents(a, b);
     });
 
@@ -55,15 +58,31 @@ export function renderListView(root, ctx) {
       const rows = items
         .map((e) => {
           const time = e.startTime || "Tarefa";
+          const done = e.status === "concluida";
+          const classes = [
+            "list-row",
+            `status-${e.status}`,
+            done ? "is-completed" : "",
+            e.status === "cancelada" ? "is-cancelled" : "",
+            e.status === "em_atraso" ? "is-overdue" : "",
+            e.status === "em_andamento" ? "is-in-progress" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+
           return `
-            <div class="list-row ${e.completed ? "is-completed" : ""}" data-id="${escapeHtml(e.id)}">
+            <div class="${classes}" data-id="${escapeHtml(e.id)}">
               <div class="list-row__time">${escapeHtml(time)}</div>
               <div style="flex:1;min-width:0">
                 <div class="list-row__title">${escapeHtml(e.title)}</div>
-                <div class="list-row__meta">${escapeHtml(e.category)}${e.description ? ` · ${escapeHtml(e.description)}` : ""}</div>
+                <div class="list-row__meta">
+                  ${escapeHtml(e.category)}
+                  · <span class="status-pill status-pill--${escapeHtml(e.status)}">${escapeHtml(getStatusLabel(e.status))}</span>
+                  ${e.description ? ` · ${escapeHtml(e.description)}` : ""}
+                </div>
               </div>
               <div class="event-actions">
-                <button type="button" data-action="toggle">${e.completed ? "Desfazer" : "Feito"}</button>
+                <button type="button" data-action="toggle">${done ? "Desfazer" : "Feito"}</button>
                 <button type="button" data-action="edit">Editar</button>
                 <button type="button" class="action-delete" data-action="delete">Excluir</button>
               </div>

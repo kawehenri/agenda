@@ -5,6 +5,7 @@ import {
   formatMinutesAway,
   compareEvents,
 } from "../dateUtils.js";
+import { isInactiveStatus } from "../storage/agendaStorage.js";
 import { escapeHtml } from "./toast.js";
 
 /**
@@ -14,7 +15,7 @@ import { escapeHtml } from "./toast.js";
 export function resolveNowFocus(events, now = new Date()) {
   const today = todayISO(now);
   const timed = events
-    .filter((e) => e.date === today && e.startTime && !e.completed)
+    .filter((e) => e.date === today && e.startTime && !isInactiveStatus(e))
     .sort(compareEvents);
 
   const current = timed.find((e) => isNowBetween(e.date, e.startTime, e.endTime, now));

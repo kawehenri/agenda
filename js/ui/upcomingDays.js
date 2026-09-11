@@ -1,4 +1,5 @@
 import { addDaysISO, compareEvents, formatShortDayLabel, todayISO } from "../dateUtils.js";
+import { isInactiveStatus } from "../storage/agendaStorage.js";
 import { escapeHtml } from "./toast.js";
 
 const UPCOMING_DAYS = 5;
@@ -15,7 +16,7 @@ export function renderUpcomingDays(container, events, handlers = {}) {
   for (let i = 1; i <= UPCOMING_DAYS; i += 1) {
     const date = addDaysISO(start, i);
     const dayEvents = events
-      .filter((e) => e.date === date && !e.completed)
+      .filter((e) => e.date === date && !isInactiveStatus(e))
       .sort(compareEvents);
 
     days.push({ date, dayEvents });
