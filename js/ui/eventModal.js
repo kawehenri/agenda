@@ -1,6 +1,6 @@
 import { getCategories, getStatuses, getStatusLabel, isValidStatus } from "../storage/agendaStorage.js";
 import { todayISO, isValidDateISO, isValidTime } from "../dateUtils.js";
-import { escapeHtml } from "./toast.js";
+import { escapeHtml, showToast } from "./toast.js";
 
 const FINANCE_CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Salário", "Outro"];
 
@@ -154,10 +154,25 @@ export function openEventModal(options) {
     </div>
   `;
 
+  let busy = false;
+
   const close = () => {
+    if (busy) return;
     backdrop.classList.remove("is-open");
     document.removeEventListener("keydown", onKey);
     window.setTimeout(() => backdrop.remove(), 180);
+  };
+
+  const setBusy = (on) => {
+    busy = on;
+    const submitBtn = /** @type {HTMLButtonElement|null} */ (backdrop.querySelector('#event-form button[type="submit"]'));
+    const cancelBtn = /** @type {HTMLButtonElement|null} */ (backdrop.querySelector('[data-action="cancel"]'));
+    if (submitBtn) {
+      submitBtn.disabled = on;
+      submitBtn.textContent = on ? "Salvando…" : isEdit ? "Salvar" : "Adicionar";
+      submitBtn.setAttribute("aria-busy", on ? "true" : "false");
+    }
+    if (cancelBtn) cancelBtn.disabled = on;
   };
 
   const onKey = (e) => {
@@ -231,7 +246,7 @@ export function openEventModal(options) {
     const extra = backdrop.querySelector("#finance-fields");
     if (extra) extra.toggleAttribute("hidden", !box.checked);
   });
-  form.addEventListener("submit", (e) => {
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
     const title = String(fd.get("title") || "").trim();
@@ -289,21 +304,41 @@ export function openEventModal(options) {
       clearFinance = true;
     }
 
-    onSave({
-      title,
-      date,
-      startTime,
-      endTime: startTime ? endTime : null,
-      description,
-      category,
-      status,
-      completed: status === "concluida",
-      finance,
-      clearFinance,
-      checklist: steps,
-      repeat: String(fd.get("repeat") || "none"),
-    });
-    close();
+    if (busy) return;
+    setBusy(true);
+    showError("");
+    try {
+      await onSave({
+        title,
+        date,
+        startTime,
+        endTime: startTime ? endTime : null,
+        description,
+        category,
+        status,
+        completed: status === "concluida",
+        finance,
+        clearFinance,
+        checklist: steps,
+        repeat: String(fd.get("repeat") || "none"),
+      });
+      setBusy(false);
+      close();
+    } catch (err) {
+      const saved = Boolean(err && typeof err === "object" && /** @type {{ saved?: boolean }} */ (err).saved);
+      setBusy(false);
+      const message = err instanceof Error ? err.message : "Não foi possível salvar.";
+      showError(message);
+      showToast(message, "warn");
+      if (saved) {
+        const submitBtn = /** @type {HTMLButtonElement|null} */ (backdrop.querySelector('#event-form button[type="submit"]'));
+        if (submitBtn) {
+          submitBtn.type = "button";
+          submitBtn.textContent = "Fechar";
+          submitBtn.onclick = () => close();
+        }
+      }
+    }
   });
 
   document.addEventListener("keydown", onKey);

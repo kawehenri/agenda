@@ -34,9 +34,8 @@ function findEvent(id) {
  * @param {{ title: string, dueDate: string }} source
  */
 async function offerLaunch(source) {
-  const data = await askFinanceLaunch(source);
+  const data = await askFinanceLaunch(source, (payload) => state.createTransaction(payload));
   if (!data) return;
-  await state.createTransaction(data);
   showToast("Lançamento pendente criado.");
 }
 
@@ -52,15 +51,13 @@ function openCreate(defaultDate) {
   const date = defaultDate || state.getState().selectedDate;
   openEventModal({
     defaultDate: date,
-    onSave: (data) => {
-      run(async () => {
-        await state.createEvent(data);
-        if (data.date) {
-          state.setSelectedDate(data.date);
-          state.setView("today");
-        }
-        showToast("Adicionado.");
-      });
+    onSave: async (data) => {
+      await state.createEvent(data);
+      if (data.date) {
+        state.setSelectedDate(data.date);
+        state.setView("today");
+      }
+      showToast("Adicionado.");
     },
   });
 }
@@ -70,21 +67,19 @@ function openEdit(id) {
   if (!event) return;
   openEventModal({
     event,
-    onSave: (data) => {
-      run(async () => {
-        const previous = findEvent(id);
-        await state.updateEvent(id, data);
-        showToast("Salvo.");
-        if (
-          data.status === "concluida" &&
-          previous &&
-          previous.status !== "concluida" &&
-          !data.finance &&
-          !previous.finance
-        ) {
-          await offerLaunch({ title: data.title || previous.title, dueDate: data.date || previous.date });
-        }
-      });
+    onSave: async (data) => {
+      const previous = findEvent(id);
+      await state.updateEvent(id, data);
+      showToast("Salvo.");
+      if (
+        data.status === "concluida" &&
+        previous &&
+        previous.status !== "concluida" &&
+        !data.finance &&
+        !previous.finance
+      ) {
+        await offerLaunch({ title: data.title || previous.title, dueDate: data.date || previous.date });
+      }
     },
     onDelete: (deleteId) => {
       requestDelete(deleteId);
@@ -314,11 +309,9 @@ function render() {
   } else if (current.view === "kanban") {
     renderKanbanView(viewRoot, {
       cards,
-      onCreate: (data) => {
-        run(async () => {
-          await state.createCard(data);
-          showToast(data.dueDate ? "Card criado e ligado à agenda." : "Card criado.");
-        });
+      onCreate: async (data) => {
+        await state.createCard(data);
+        showToast(data.dueDate ? "Card criado e ligado à agenda." : "Card criado.");
       },
       onMove: (id, column, position) => {
         run(async () => {
@@ -362,14 +355,12 @@ function render() {
       onMonth: (month) => {
         run(() => state.setFinanceMonth(month));
       },
-      onCreate: (data) => {
-        run(async () => {
-          await state.createTransaction(data);
-          if (data.dueDate && data.dueDate.slice(0, 7) !== state.getState().financeMonth) {
-            await state.setFinanceMonth(data.dueDate.slice(0, 7));
-          }
-          showToast("Lançamento salvo.");
-        });
+      onCreate: async (data) => {
+        await state.createTransaction(data);
+        if (data.dueDate && data.dueDate.slice(0, 7) !== state.getState().financeMonth) {
+          await state.setFinanceMonth(data.dueDate.slice(0, 7));
+        }
+        showToast("Lançamento salvo.");
       },
       onSettle: (id) => {
         run(async () => {

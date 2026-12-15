@@ -67,12 +67,20 @@ async function request(path, options, body) {
       error.network = true;
       throw error;
     }
+    const validation = Array.isArray(detail)
+      ? detail
+          .map((item) => (item && typeof item === "object" && typeof item.msg === "string" ? item.msg : ""))
+          .filter(Boolean)
+          .join(" ")
+      : "";
     const message =
-      typeof detail === "string"
+      typeof detail === "string" && detail.trim()
         ? detail
-        : response.status === 401
-          ? "Sessão expirada. Entre de novo."
-          : "Não foi possível concluir a operação.";
+        : validation
+          ? validation
+          : response.status === 401
+            ? "Sessão expirada. Entre de novo."
+            : `Não foi possível concluir a operação (HTTP ${response.status}).`;
     const error = new Error(message);
     error.status = response.status;
     throw error;

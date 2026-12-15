@@ -17,6 +17,11 @@
   transform: scale(0.98);
 }
 
+.btn:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
 .btn--primary {
   background: var(--accent);
   color: #fff;

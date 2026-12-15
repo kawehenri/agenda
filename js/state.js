@@ -81,9 +81,28 @@ function listUntil() {
 
 export async function loadRemote() {
   const month = state.financeMonth;
-  const [events, cards] = await Promise.all([api(`/appointments?until=${listUntil()}`), api("/kanban/cards")]);
-  const summary = await api(`/finance/summary?month=${month}`);
-  const transactions = await api("/finance/transactions");
+  let events = state.events;
+  let cards = state.cards;
+  let summary = state.summary;
+  let transactions = state.transactions;
+  /** @type {unknown} */
+  let firstError = null;
+
+  try {
+    const loaded = await Promise.all([api(`/appointments?until=${listUntil()}`), api("/kanban/cards")]);
+    events = /** @type {object[]} */ (loaded[0]);
+    cards = /** @type {object[]} */ (loaded[1]);
+  } catch (err) {
+    firstError = err;
+  }
+
+  try {
+    summary = await api(`/finance/summary?month=${month}`);
+    transactions = await api("/finance/transactions");
+  } catch (err) {
+    if (!firstError) firstError = err;
+  }
+
   setSynced({
     events: /** @type {object[]} */ (events),
     cards: /** @type {object[]} */ (cards),
@@ -91,6 +110,19 @@ export async function loadRemote() {
     summary,
     ready: true,
   });
+  if (firstError) throw firstError;
+}
+
+/** @param {object | null | undefined} event */
+function keepEvent(event) {
+  if (!event || !event.id) return;
+  setState({ events: [...state.events.filter((item) => item.id !== event.id), event] });
+}
+
+/** @param {unknown} err */
+function asSavedFailure(err) {
+  if (err && typeof err === "object") /** @type {{ saved?: boolean }} */ (err).saved = true;
+  return err;
 }
 
 async function reloadEvents() {
@@ -158,16 +190,26 @@ export async function setFinanceMonth(month) {
 /** @param {object} data */
 export async function createEvent(data) {
   const event = await api("/appointments", { method: "POST", body: data });
-  await reloadEvents();
-  await reloadFinance();
+  try {
+    await reloadEvents();
+    await reloadFinance();
+  } catch (err) {
+    keepEvent(event);
+    throw asSavedFailure(err);
+  }
   return event;
 }
 
 /** @param {string} id @param {object} patch */
 export async function updateEvent(id, patch) {
   const event = await api(`/appointments/${id}`, { method: "PATCH", body: patch });
-  await reloadEvents();
-  await reloadFinance();
+  try {
+    await reloadEvents();
+    await reloadFinance();
+  } catch (err) {
+    keepEvent(event);
+    throw asSavedFailure(err);
+  }
   return event;
 }
 
@@ -192,8 +234,15 @@ export async function toggleComplete(id) {
 /** @param {object} data */
 export async function createCard(data) {
   const card = await api("/kanban/cards", { method: "POST", body: data });
-  await reloadCards();
-  if (data.dueDate) await reloadEvents();
+  try {
+    await reloadCards();
+    if (data.dueDate) await reloadEvents();
+  } catch (err) {
+    if (card && card.id) {
+      setState({ cards: [...state.cards.filter((item) => item.id !== card.id), card] });
+    }
+    throw asSavedFailure(err);
+  }
   return card;
 }
 
@@ -217,7 +266,14 @@ export async function deleteCard(id) {
 /** @param {object} data */
 export async function createTransaction(data) {
   const row = await api("/finance/transactions", { method: "POST", body: data });
-  await reloadFinance();
+  try {
+    await reloadFinance();
+  } catch (err) {
+    if (row && row.id) {
+      setState({ transactions: [...state.transactions.filter((item) => item.id !== row.id), row] });
+    }
+    throw asSavedFailure(err);
+  }
   return row;
 }
 

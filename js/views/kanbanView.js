@@ -1,4 +1,4 @@
-import { escapeHtml } from "../ui/toast.js";
+import { escapeHtml, showToast } from "../ui/toast.js";
 import { bindChecklist, checklistHtml } from "../ui/checklist.js";
 import { todayISO } from "../dateUtils.js";
 
@@ -12,7 +12,7 @@ const COLUMNS = [
  * @param {HTMLElement} root
  * @param {{
  *  cards: object[],
- *  onCreate: (data: object) => void,
+ *  onCreate: (data: object) => void | Promise<void>,
  *  onMove: (id: string, column: string, position: number) => void,
  *  onDelete: (id: string) => void,
  *  onChecklist: (id: string, checklist: object[]) => void,
@@ -80,25 +80,61 @@ export function renderKanbanView(root, ctx) {
         <label for="kanban-desc">Descrição</label>
         <textarea id="kanban-desc" name="description" maxlength="500"></textarea>
       </div>
+      <p class="form-error" id="kanban-error" hidden></p>
       <button type="submit" class="btn btn--primary">Adicionar card</button>
     </form>
     <div class="kanban">${columns}</div>
   `;
 
-  root.querySelector("#kanban-form")?.addEventListener("submit", (event) => {
+  root.querySelector("#kanban-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = /** @type {HTMLFormElement} */ (event.currentTarget);
+    if (form.dataset.busy === "1") return;
     const data = new FormData(form);
     const title = String(data.get("title") || "").trim();
-    if (!title) return;
+    const error = /** @type {HTMLElement|null} */ (form.querySelector("#kanban-error"));
+    const button = /** @type {HTMLButtonElement|null} */ (form.querySelector('button[type="submit"]'));
+    if (!title) {
+      if (error) {
+        error.hidden = false;
+        error.textContent = "Informe um título.";
+      }
+      return;
+    }
     const due = String(data.get("dueDate") || "").trim();
-    ctx.onCreate({
-      title,
-      description: String(data.get("description") || "").trim(),
-      column: String(data.get("column") || "a_fazer"),
-      dueDate: due || null,
-    });
-    form.reset();
+    form.dataset.busy = "1";
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Salvando…";
+      button.setAttribute("aria-busy", "true");
+    }
+    if (error) {
+      error.hidden = true;
+      error.textContent = "";
+    }
+    try {
+      await ctx.onCreate({
+        title,
+        description: String(data.get("description") || "").trim(),
+        column: String(data.get("column") || "a_fazer"),
+        dueDate: due || null,
+      });
+      if (form.isConnected) form.reset();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Não foi possível salvar.";
+      if (error && form.isConnected) {
+        error.hidden = false;
+        error.textContent = message;
+      }
+      showToast(message, "warn");
+    } finally {
+      form.dataset.busy = "";
+      if (button && form.isConnected) {
+        button.disabled = false;
+        button.textContent = "Adicionar card";
+        button.setAttribute("aria-busy", "false");
+      }
+    }
   });
 
   root.querySelectorAll("[data-delete]").forEach((btn) => {

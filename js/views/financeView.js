@@ -1,4 +1,4 @@
-import { escapeHtml } from "../ui/toast.js";
+import { escapeHtml, showToast } from "../ui/toast.js";
 import { todayISO } from "../dateUtils.js";
 
 const CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Salário", "Outro"];
@@ -12,7 +12,7 @@ const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" 
  *  summary: object | null,
  *  financeMonth: string,
  *  onMonth: (month: string) => void,
- *  onCreate: (data: object) => void,
+ *  onCreate: (data: object) => void | Promise<void>,
  *  onSettle: (id: string) => void,
  *  onDelete: (id: string) => void,
  *  onStop: (id: string) => void,
@@ -130,6 +130,7 @@ export function renderFinanceView(root, ctx) {
           <option value="monthly">Todo mês</option>
         </select>
       </div>
+      <p class="form-error" id="finance-error" hidden></p>
       <button type="submit" class="btn btn--primary">Lançar</button>
     </form>
     <ul class="finance-list">
@@ -142,28 +143,65 @@ export function renderFinanceView(root, ctx) {
     if (value) ctx.onMonth(value);
   });
 
-  root.querySelector("#finance-form")?.addEventListener("submit", (event) => {
+  root.querySelector("#finance-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = /** @type {HTMLFormElement} */ (event.currentTarget);
+    if (form.dataset.busy === "1") return;
     const data = new FormData(form);
     const amount = Number(data.get("amount"));
     const description = String(data.get("description") || "").trim();
     const dueDate = String(data.get("dueDate") || "");
-    if (!description || !dueDate || !(amount > 0)) return;
+    const error = /** @type {HTMLElement|null} */ (form.querySelector("#finance-error"));
+    const button = /** @type {HTMLButtonElement|null} */ (form.querySelector('button[type="submit"]'));
+    if (!description || !dueDate || !(amount > 0)) {
+      if (error) {
+        error.hidden = false;
+        error.textContent = "Informe descrição, vencimento e um valor maior que zero.";
+      }
+      return;
+    }
     const paid = String(data.get("paidDate") || "").trim();
-    ctx.onCreate({
-      kind: String(data.get("kind") || "despesa"),
-      description,
-      amount,
-      dueDate,
-      paidDate: paid || null,
-      category: String(data.get("category") || "Outro"),
-      status: String(data.get("status") || "pendente"),
-      repeat: String(data.get("repeat") || "none"),
-    });
-    form.reset();
-    const due = /** @type {HTMLInputElement | null} */ (form.querySelector("#fin-due"));
-    if (due) due.value = todayISO();
+    form.dataset.busy = "1";
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Salvando…";
+      button.setAttribute("aria-busy", "true");
+    }
+    if (error) {
+      error.hidden = true;
+      error.textContent = "";
+    }
+    try {
+      await ctx.onCreate({
+        kind: String(data.get("kind") || "despesa"),
+        description,
+        amount,
+        dueDate,
+        paidDate: paid || null,
+        category: String(data.get("category") || "Outro"),
+        status: String(data.get("status") || "pendente"),
+        repeat: String(data.get("repeat") || "none"),
+      });
+      if (form.isConnected) {
+        form.reset();
+        const due = /** @type {HTMLInputElement | null} */ (form.querySelector("#fin-due"));
+        if (due) due.value = todayISO();
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Não foi possível salvar.";
+      if (error && form.isConnected) {
+        error.hidden = false;
+        error.textContent = message;
+      }
+      showToast(message, "warn");
+    } finally {
+      form.dataset.busy = "";
+      if (button && form.isConnected) {
+        button.disabled = false;
+        button.textContent = "Lançar";
+        button.setAttribute("aria-busy", "false");
+      }
+    }
   });
 
   root.querySelectorAll("[data-settle]").forEach((btn) => {

@@ -1,13 +1,14 @@
-import { escapeHtml } from "./toast.js";
+import { escapeHtml, showToast } from "./toast.js";
 import { formatDisplayDate } from "../dateUtils.js";
 
 const CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Salário", "Outro"];
 
 /**
  * @param {{ title: string, dueDate: string }} source
+ * @param {(payload: { kind: string, description: string, amount: number, dueDate: string, category: string, status: string }) => Promise<unknown>} [persist]
  * @returns {Promise<{ kind: string, description: string, amount: number, dueDate: string, category: string, status: string } | null>}
  */
-export function askFinanceLaunch(source) {
+export function askFinanceLaunch(source, persist) {
   const root = document.getElementById("modal-root");
   if (!root) return Promise.resolve(null);
 
@@ -44,7 +45,10 @@ export function askFinanceLaunch(source) {
       </form>
     `;
 
+    let saving = false;
+
     const finish = (/** @type {object|null} */ value) => {
+      if (saving) return;
       backdrop.remove();
       document.removeEventListener("keydown", onKey);
       resolve(value);
@@ -59,12 +63,14 @@ export function askFinanceLaunch(source) {
       if (event.target === backdrop) finish(null);
     });
     backdrop.querySelector('[data-action="cancel"]')?.addEventListener("click", () => finish(null));
-    backdrop.querySelector("#launch-form")?.addEventListener("submit", (event) => {
+    backdrop.querySelector("#launch-form")?.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (saving) return;
       const form = /** @type {HTMLFormElement} */ (event.currentTarget);
       const data = new FormData(form);
       const amount = Number(data.get("amount"));
       const error = backdrop.querySelector("#launch-error");
+      const button = /** @type {HTMLButtonElement|null} */ (form.querySelector('button[type="submit"]'));
       if (!(amount > 0)) {
         if (error) {
           error.textContent = "Informe um valor maior que zero.";
@@ -72,14 +78,38 @@ export function askFinanceLaunch(source) {
         }
         return;
       }
-      finish({
+      const payload = {
         kind: String(data.get("kind") || "despesa"),
         description: source.title.slice(0, 200),
         amount,
         dueDate: source.dueDate,
         category: String(data.get("category") || "Outro"),
         status: "pendente",
-      });
+      };
+      saving = true;
+      if (button) {
+        button.disabled = true;
+        button.textContent = "Salvando…";
+        button.setAttribute("aria-busy", "true");
+      }
+      try {
+        if (persist) await persist(payload);
+        saving = false;
+        finish(payload);
+      } catch (err) {
+        saving = false;
+        const message = err instanceof Error ? err.message : "Não foi possível salvar.";
+        if (error) {
+          error.textContent = message;
+          error.removeAttribute("hidden");
+        }
+        showToast(message, "warn");
+        if (button) {
+          button.disabled = false;
+          button.textContent = "Lançar pendente";
+          button.setAttribute("aria-busy", "false");
+        }
+      }
     });
 
     document.addEventListener("keydown", onKey);
