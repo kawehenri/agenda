@@ -20,12 +20,39 @@ create table if not exists public.appointments (
   category text not null default 'Pessoal',
   status text not null default 'pendente',
   completed boolean not null default false,
+  checklist jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 create index if not exists appointments_user_date_idx
   on public.appointments (user_id, date);
+
+create table if not exists public.appointment_recurrences (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  title text not null,
+  start_time text,
+  end_time text,
+  description text not null default '',
+  category text not null default 'Pessoal',
+  interval text not null check (interval in ('weekly', 'biweekly', 'monthly')),
+  anchor_date date not null,
+  checklist jsonb not null default '[]'::jsonb,
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists appointment_recurrence_user_idx
+  on public.appointment_recurrences (user_id, active);
+
+alter table public.appointments
+  add column if not exists recurrence_id uuid references public.appointment_recurrences (id) on delete set null;
+
+create unique index if not exists appointment_recurrence_date_idx
+  on public.appointments (recurrence_id, date)
+  where recurrence_id is not null;
 
 create table if not exists public.kanban_cards (
   id uuid primary key default gen_random_uuid(),
@@ -36,6 +63,7 @@ create table if not exists public.kanban_cards (
   position integer not null default 0,
   due_date date,
   appointment_id uuid references public.appointments (id) on delete set null,
+  checklist jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -54,6 +82,8 @@ create table if not exists public.financial_recurrences (
   amount numeric(12, 2) not null check (amount > 0),
   category text not null default 'Outro',
   day_of_month integer not null check (day_of_month between 1 and 31),
+  interval text not null default 'monthly' check (interval in ('weekly', 'biweekly', 'monthly')),
+  anchor_date date,
   active boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -94,6 +124,7 @@ alter table public.appointments enable row level security;
 alter table public.kanban_cards enable row level security;
 alter table public.financial_transactions enable row level security;
 alter table public.financial_recurrences enable row level security;
+alter table public.appointment_recurrences enable row level security;
 
 drop policy if exists profiles_own on public.profiles;
 create policy profiles_own on public.profiles
@@ -125,12 +156,19 @@ create policy recurrences_own on public.financial_recurrences
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+drop policy if exists appointment_recurrences_own on public.appointment_recurrences;
+create policy appointment_recurrences_own on public.appointment_recurrences
+  for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.profiles to authenticated;
 grant select, insert, update, delete on public.appointments to authenticated;
 grant select, insert, update, delete on public.kanban_cards to authenticated;
 grant select, insert, update, delete on public.financial_transactions to authenticated;
 grant select, insert, update, delete on public.financial_recurrences to authenticated;
+grant select, insert, update, delete on public.appointment_recurrences to authenticated;
 
 create or replace function public.handle_new_user()
 returns trigger

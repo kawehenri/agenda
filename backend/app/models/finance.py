@@ -18,6 +18,8 @@ class FinancialRecurrence(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     category: Mapped[str] = mapped_column(String(40), default="Outro")
     day_of_month: Mapped[int] = mapped_column(Integer)
+    interval: Mapped[str] = mapped_column(String(16), default="monthly")
+    anchor_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

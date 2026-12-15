@@ -1,6 +1,7 @@
 import { compareEvents, isNowBetween, isPastEvent, todayISO } from "../dateUtils.js";
 import { getStatusLabel, isInactiveStatus } from "../storage/agendaStorage.js";
 import { escapeHtml } from "./toast.js";
+import { bindChecklist, checklistHtml } from "./checklist.js";
 
 /**
  * @param {HTMLElement} container
@@ -66,6 +67,7 @@ export function renderTimeline(container, events, selectedDate, handlers, now = 
                     <span style="font-size:0.75rem;color:var(--ink-faint)">Feito</span>
                   </label>
                 </div>
+                ${checklistHtml(e.checklist)}
               </div>
               <div class="event-actions">
                 <button type="button" data-action="edit">Editar</button>
@@ -92,4 +94,9 @@ export function renderTimeline(container, events, selectedDate, handlers, now = 
     li.querySelector('[data-action="delete"]')?.addEventListener("click", () => handlers.onDelete(id));
     li.querySelector('[data-action="toggle"]')?.addEventListener("change", () => handlers.onToggle(id));
   });
+  bindChecklist(
+    container,
+    (id) => appointments.find((event) => event.id === id),
+    (id, checklist) => handlers.onChecklist?.(id, checklist)
+  );
 }

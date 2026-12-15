@@ -14,6 +14,7 @@ STATUSES = ["pendente", "em_andamento", "em_atraso", "concluida", "cancelada"]
 KANBAN_COLUMNS = ["a_fazer", "em_andamento", "concluido"]
 FINANCE_KINDS = ["receita", "despesa"]
 FINANCE_STATUSES = ["pendente", "quitado"]
+REPEAT_INTERVALS = ["weekly", "biweekly", "monthly"]
 
 
 def _parse_date(value: str) -> date:
@@ -65,6 +66,22 @@ class AppointmentFinanceIn(BaseModel):
         return text[:40]
 
 
+class CheckItemIn(BaseModel):
+    id: str = ""
+    text: str = ""
+    done: bool = False
+
+
+def clean_checklist(items: list[CheckItemIn] | None) -> list[dict]:
+    cleaned: list[dict] = []
+    for item in (items or [])[:20]:
+        text = item.text.strip()[:120]
+        if not text:
+            continue
+        cleaned.append({"id": (item.id or str(uuid.uuid4()))[:40], "text": text, "done": bool(item.done)})
+    return cleaned
+
+
 class AppointmentIn(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -77,6 +94,8 @@ class AppointmentIn(BaseModel):
     status: str = "pendente"
     finance: AppointmentFinanceIn | None = None
     clear_finance: bool = Field(default=False, alias="clearFinance")
+    checklist: list[CheckItemIn] = Field(default_factory=list)
+    repeat: str = "none"
 
     @field_validator("title")
     @classmethod
@@ -115,6 +134,15 @@ class AppointmentIn(BaseModel):
     def clean_time(cls, value: str | None) -> str | None:
         return _parse_time(value)
 
+    @field_validator("repeat")
+    @classmethod
+    def clean_repeat(cls, value: str) -> str:
+        if value in ("", "none", None):
+            return "none"
+        if value not in REPEAT_INTERVALS:
+            raise ValueError("Repetição inválida.")
+        return value
+
     def normalized(self) -> "AppointmentIn":
         start = self.start_time
         end = self.end_time if start else None
@@ -133,6 +161,9 @@ class AppointmentPatch(BaseModel):
     status: str | None = None
     finance: AppointmentFinanceIn | None = None
     clear_finance: bool = Field(default=False, alias="clearFinance")
+    checklist: list[CheckItemIn] | None = None
+    repeat: str | None = None
+    clear_repeat: bool = Field(default=False, alias="clearRepeat")
 
 
 class KanbanIn(BaseModel):
@@ -143,6 +174,7 @@ class KanbanIn(BaseModel):
     column: str = "a_fazer"
     due_date: str | None = Field(default=None, alias="dueDate")
     position: int | None = None
+    checklist: list[CheckItemIn] = Field(default_factory=list)
 
     @field_validator("title")
     @classmethod
@@ -182,6 +214,7 @@ class KanbanPatch(BaseModel):
     due_date: str | None = Field(default=None, alias="dueDate")
     position: int | None = None
     clear_due_date: bool = Field(default=False, alias="clearDueDate")
+    checklist: list[CheckItemIn] | None = None
 
 
 class FinanceIn(BaseModel):
@@ -195,6 +228,16 @@ class FinanceIn(BaseModel):
     category: str = "Outro"
     status: str = "pendente"
     repeat_monthly: bool = Field(default=False, alias="repeatMonthly")
+    repeat: str = "none"
+
+    @field_validator("repeat")
+    @classmethod
+    def clean_repeat(cls, value: str) -> str:
+        if value in ("", "none", None):
+            return "none"
+        if value not in REPEAT_INTERVALS:
+            raise ValueError("Repetição inválida.")
+        return value
 
     @field_validator("kind")
     @classmethod

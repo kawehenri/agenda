@@ -1,5 +1,6 @@
 import { getStatusLabel, statusSortRank } from "../storage/agendaStorage.js";
 import { escapeHtml } from "./toast.js";
+import { bindChecklist, checklistHtml } from "./checklist.js";
 
 /**
  * @param {HTMLElement} container
@@ -52,6 +53,7 @@ export function renderTaskList(container, events, selectedDate, handlers) {
                 <span class="category-pill">${escapeHtml(e.category)}</span>
                 <span class="status-pill status-pill--${escapeHtml(e.status)}">${escapeHtml(getStatusLabel(e.status))}</span>
               </div>
+              ${checklistHtml(e.checklist)}
             </div>
             <div class="event-actions">
               <button type="button" data-action="edit">Editar</button>
@@ -78,4 +80,9 @@ export function renderTaskList(container, events, selectedDate, handlers) {
     li.querySelector('[data-action="delete"]')?.addEventListener("click", () => handlers.onDelete(id));
     li.querySelector('[data-action="toggle"]')?.addEventListener("change", () => handlers.onToggle(id));
   });
+  bindChecklist(
+    container,
+    (id) => tasks.find((event) => event.id === id),
+    (id, checklist) => handlers.onChecklist?.(id, checklist)
+  );
 }

@@ -18,6 +18,7 @@ const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" 
  *  onEdit: (id: string) => void,
  *  onDelete: (id: string) => void,
  *  onToggle: (id: string) => void,
+ *  onChecklist?: (id: string, checklist: object[]) => void,
  *  onAdd: () => void,
  *  onSelectDate: (date: string) => void,
  *  onOpenFinance: (tx: object) => void,
@@ -98,6 +99,7 @@ export function renderTodayView(root, ctx, now = new Date()) {
     onEdit: ctx.onEdit,
     onDelete: ctx.onDelete,
     onToggle: ctx.onToggle,
+    onChecklist: ctx.onChecklist,
   };
 
   renderNowCard(nowSlot, events, selectedDate, now);

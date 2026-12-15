@@ -121,9 +121,14 @@ export function renderFinanceView(root, ctx) {
           </select>
         </div>
       </div>
-      <div class="field field--check">
-        <input id="fin-repeat" name="repeatMonthly" type="checkbox" />
-        <label for="fin-repeat">Repetir todo mês</label>
+      <div class="field">
+        <label for="fin-repeat">Repetir</label>
+        <select id="fin-repeat" name="repeat">
+          <option value="none">Não repetir</option>
+          <option value="weekly">Toda semana</option>
+          <option value="biweekly">A cada 15 dias</option>
+          <option value="monthly">Todo mês</option>
+        </select>
       </div>
       <button type="submit" class="btn btn--primary">Lançar</button>
     </form>
@@ -154,7 +159,7 @@ export function renderFinanceView(root, ctx) {
       paidDate: paid || null,
       category: String(data.get("category") || "Outro"),
       status: String(data.get("status") || "pendente"),
-      repeatMonthly: form.querySelector("#fin-repeat") instanceof HTMLInputElement && form.querySelector("#fin-repeat").checked,
+      repeat: String(data.get("repeat") || "none"),
     });
     form.reset();
     const due = /** @type {HTMLInputElement | null} */ (form.querySelector("#fin-due"));

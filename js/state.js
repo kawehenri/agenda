@@ -14,6 +14,7 @@ import { todayISO } from "./dateUtils.js";
  *  calendarMonth: string,
  *  financeMonth: string,
  *  searchQuery: string,
+ *  filters: { status: string, category: string, period: string },
  *  userEmail: string,
  *  lastSyncedAt: string | null,
  *  ready: boolean,
@@ -35,6 +36,7 @@ let state = {
   calendarMonth: todayISO(),
   financeMonth: currentMonth(),
   searchQuery: "",
+  filters: { status: "", category: "", period: "" },
   userEmail: "",
   lastSyncedAt: null,
   ready: false,
@@ -68,9 +70,18 @@ function setSynced(partial) {
   setState({ ...partial, lastSyncedAt: new Date().toISOString() });
 }
 
+function listUntil() {
+  const month = (state.calendarMonth || todayISO()).slice(0, 7);
+  const [year, mon] = month.split("-").map(Number);
+  const last = new Date(year, mon, 0);
+  const m = String(last.getMonth() + 1).padStart(2, "0");
+  const d = String(last.getDate()).padStart(2, "0");
+  return `${last.getFullYear()}-${m}-${d}`;
+}
+
 export async function loadRemote() {
   const month = state.financeMonth;
-  const [events, cards] = await Promise.all([api("/appointments"), api("/kanban/cards")]);
+  const [events, cards] = await Promise.all([api(`/appointments?until=${listUntil()}`), api("/kanban/cards")]);
   const summary = await api(`/finance/summary?month=${month}`);
   const transactions = await api("/finance/transactions");
   setSynced({
@@ -83,7 +94,7 @@ export async function loadRemote() {
 }
 
 async function reloadEvents() {
-  const events = /** @type {object[]} */ (await api("/appointments"));
+  const events = /** @type {object[]} */ (await api(`/appointments?until=${listUntil()}`));
   setSynced({ events });
 }
 
@@ -123,13 +134,19 @@ export function goToToday() {
 }
 
 /** @param {string} monthISO */
-export function setCalendarMonth(monthISO) {
+export async function setCalendarMonth(monthISO) {
   setState({ calendarMonth: monthISO });
+  await reloadEvents();
 }
 
 /** @param {string} query */
 export function setSearchQuery(query) {
   setState({ searchQuery: query });
+}
+
+/** @param {'status'|'category'|'period'} key @param {string} value */
+export function setFilter(key, value) {
+  setState({ filters: { ...state.filters, [key]: value } });
 }
 
 /** @param {string} month */
@@ -232,6 +249,12 @@ export async function stopRecurrence(id) {
   await reloadFinance();
 }
 
+/** @param {string} id */
+export async function stopAppointmentRecurrence(id) {
+  await api(`/appointments/recurrences/${id}/stop`, { method: "POST" });
+  await reloadEvents();
+}
+
 /** @param {object} data */
 export async function mergeBackup(data) {
   return api("/backup/import", { method: "POST", body: data });
@@ -254,6 +277,7 @@ export function resetSessionState() {
     ready: false,
     userEmail: "",
     searchQuery: "",
+    filters: { status: "", category: "", period: "" },
     lastSyncedAt: null,
   });
 }

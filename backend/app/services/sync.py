@@ -2,7 +2,7 @@
 
 import calendar
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.appointment import Appointment
+from app.models.appointment import Appointment, AppointmentRecurrence
 from app.models.finance import FinancialRecurrence, FinancialTransaction
 from app.schemas.common import AppointmentFinanceIn
 
@@ -191,35 +191,148 @@ def materialize_month(db: Session, user_id: uuid.UUID, start: date, end: date) -
     ).all()
     now = now_utc()
     for rule in rules:
-        due = clamped_day(start.year, start.month, rule.day_of_month)
-        if due < start or due >= end:
-            continue
-        exists = db.scalar(
-            select(FinancialTransaction.id).where(
-                FinancialTransaction.user_id == user_id,
-                FinancialTransaction.recurrence_id == rule.id,
-                FinancialTransaction.due_date == due,
+        for due in dues_in_month(rule, start, end):
+            exists = db.scalar(
+                select(FinancialTransaction.id).where(
+                    FinancialTransaction.user_id == user_id,
+                    FinancialTransaction.recurrence_id == rule.id,
+                    FinancialTransaction.due_date == due,
+                )
             )
-        )
-        if exists:
+            if exists:
+                continue
+            tx = FinancialTransaction(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                kind=rule.kind,
+                description=rule.description,
+                amount=rule.amount,
+                due_date=due,
+                paid_date=None,
+                category=rule.category,
+                status="pendente",
+                recurrence_id=rule.id,
+                created_at=now,
+                updated_at=now,
+            )
+            try:
+                with db.begin_nested():
+                    db.add(tx)
+                    db.flush()
+            except IntegrityError:
+                continue
+
+
+def dues_in_month(rule: FinancialRecurrence, start: date, end: date) -> list[date]:
+    interval = rule.interval or "monthly"
+    if interval == "monthly" or rule.anchor_date is None:
+        due = clamped_day(start.year, start.month, rule.day_of_month)
+        return [due] if start <= due < end else []
+    step = 7 if interval == "weekly" else 14
+    found: list[date] = []
+    day = start
+    while day < end:
+        if day >= rule.anchor_date and (day - rule.anchor_date).days % step == 0:
+            found.append(day)
+        day += timedelta(days=1)
+    return found
+
+
+def blank_checklist(items: list | None) -> list[dict]:
+    fresh: list[dict] = []
+    for item in items or []:
+        text = str(item.get("text") or "").strip()
+        if not text:
             continue
-        tx = FinancialTransaction(
-            id=uuid.uuid4(),
-            user_id=user_id,
-            kind=rule.kind,
-            description=rule.description,
-            amount=rule.amount,
-            due_date=due,
-            paid_date=None,
-            category=rule.category,
-            status="pendente",
-            recurrence_id=rule.id,
-            created_at=now,
-            updated_at=now,
+        fresh.append({"id": str(uuid.uuid4()), "text": text[:120], "done": False})
+    return fresh
+
+
+def advance(day: date, interval: str) -> date:
+    if interval == "weekly":
+        return day + timedelta(days=7)
+    if interval == "biweekly":
+        return day + timedelta(days=14)
+    month = day.month + 1
+    year = day.year + (1 if month == 13 else 0)
+    month = 1 if month == 13 else month
+    return clamped_day(year, month, day.day)
+
+
+def materialize_appointments(db: Session, user_id: uuid.UUID, until: date) -> None:
+    rules = db.scalars(
+        select(AppointmentRecurrence).where(
+            AppointmentRecurrence.user_id == user_id,
+            AppointmentRecurrence.active.is_(True),
         )
-        try:
-            with db.begin_nested():
-                db.add(tx)
-                db.flush()
-        except IntegrityError:
-            continue
+    ).all()
+    now = now_utc()
+    for rule in rules:
+        day = rule.anchor_date
+        guard = 0
+        while day <= until and guard < 400:
+            guard += 1
+            exists = db.scalar(
+                select(Appointment.id).where(
+                    Appointment.user_id == user_id,
+                    Appointment.recurrence_id == rule.id,
+                    Appointment.date == day,
+                )
+            )
+            if exists is None:
+                row = Appointment(
+                    id=uuid.uuid4(),
+                    user_id=user_id,
+                    title=rule.title[:120],
+                    date=day,
+                    start_time=rule.start_time,
+                    end_time=rule.end_time,
+                    description=rule.description or "",
+                    category=rule.category or "Pessoal",
+                    status="pendente",
+                    completed=False,
+                    checklist=blank_checklist(rule.checklist),
+                    recurrence_id=rule.id,
+                    created_at=now,
+                    updated_at=now,
+                )
+                try:
+                    with db.begin_nested():
+                        db.add(row)
+                        db.flush()
+                except IntegrityError:
+                    pass
+            day = advance(day, rule.interval)
+
+
+def attach_appointment_rule(db: Session, row: Appointment, interval: str) -> None:
+    if interval not in ("weekly", "biweekly", "monthly") or row.recurrence_id is not None:
+        return
+    now = now_utc()
+    rule = AppointmentRecurrence(
+        id=uuid.uuid4(),
+        user_id=row.user_id,
+        title=row.title,
+        start_time=row.start_time,
+        end_time=row.end_time,
+        description=row.description or "",
+        category=row.category,
+        interval=interval,
+        anchor_date=row.date,
+        checklist=blank_checklist(row.checklist),
+        active=True,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(rule)
+    db.flush()
+    row.recurrence_id = rule.id
+
+
+def stop_appointment_rule(db: Session, row: Appointment) -> None:
+    if row.recurrence_id is None:
+        return
+    rule = db.get(AppointmentRecurrence, row.recurrence_id)
+    if rule is not None and rule.user_id == row.user_id:
+        rule.active = False
+        rule.updated_at = now_utc()

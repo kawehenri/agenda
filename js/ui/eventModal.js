@@ -13,7 +13,7 @@ const FINANCE_CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", 
  * }} options
  */
 export function openEventModal(options) {
-  const { event = null, defaultDate = todayISO(), onSave, onDelete } = options;
+  const { event = null, defaultDate = todayISO(), onSave, onDelete, onStopRepeat } = options;
   const isEdit = Boolean(event);
   const categories = getCategories();
   const statuses = getStatuses();
@@ -83,6 +83,27 @@ export function openEventModal(options) {
             <label for="field-status">Status</label>
             <select id="field-status" name="status">${statusOptions}</select>
           </div>
+        </div>
+        <div class="field">
+          <label for="field-step">Passos</label>
+          <div id="step-list"></div>
+          <div class="check-add">
+            <input id="field-step" type="text" maxlength="120" placeholder="Novo passo" />
+            <button type="button" class="btn btn--text" id="add-step">Adicionar</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="field-repeat">Repetir</label>
+          ${
+            event?.recurrenceId
+              ? `<p class="form-hint">Esta data faz parte de uma repetição.</p><button type="button" class="btn btn--text" id="stop-repeat">Encerrar repetição</button>`
+              : `<select id="field-repeat" name="repeat">
+                  <option value="none">Não repetir</option>
+                  <option value="weekly">Toda semana</option>
+                  <option value="biweekly">A cada 15 dias</option>
+                  <option value="monthly">Todo mês</option>
+                </select>`
+          }
         </div>
         <div class="field field--check">
           <input id="field-has-value" name="hasValue" type="checkbox" ${values.finance ? "checked" : ""} />
@@ -164,6 +185,47 @@ export function openEventModal(options) {
   });
 
   const form = /** @type {HTMLFormElement} */ (backdrop.querySelector("#event-form"));
+  /** @type {object[]} */
+  const steps = Array.isArray(event?.checklist) ? event.checklist.map((step) => ({ ...step })) : [];
+  const paintSteps = () => {
+    const list = backdrop.querySelector("#step-list");
+    if (!list) return;
+    list.innerHTML = steps
+      .map(
+        (step, index) => `
+          <label class="check-step">
+            <input type="checkbox" data-step-index="${index}" ${step.done ? "checked" : ""} />
+            <span>${escapeHtml(step.text)}</span>
+            <button type="button" class="btn btn--text" data-remove-step="${index}">Tirar</button>
+          </label>`
+      )
+      .join("");
+    list.querySelectorAll("[data-step-index]").forEach((input) => {
+      input.addEventListener("change", () => {
+        const index = Number(/** @type {HTMLInputElement} */ (input).dataset.stepIndex);
+        if (steps[index]) steps[index].done = /** @type {HTMLInputElement} */ (input).checked;
+      });
+    });
+    list.querySelectorAll("[data-remove-step]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        steps.splice(Number(/** @type {HTMLElement} */ (btn).dataset.removeStep), 1);
+        paintSteps();
+      });
+    });
+  };
+  paintSteps();
+  backdrop.querySelector("#add-step")?.addEventListener("click", () => {
+    const input = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#field-step"));
+    const text = input?.value.trim() || "";
+    if (!text || steps.length >= 20) return;
+    steps.push({ id: crypto.randomUUID(), text, done: false });
+    if (input) input.value = "";
+    paintSteps();
+  });
+  backdrop.querySelector("#stop-repeat")?.addEventListener("click", () => {
+    if (event?.recurrenceId) onStopRepeat?.(event.recurrenceId);
+    close();
+  });
   backdrop.querySelector("#field-has-value")?.addEventListener("change", (changeEvent) => {
     const box = /** @type {HTMLInputElement} */ (changeEvent.currentTarget);
     const extra = backdrop.querySelector("#finance-fields");
@@ -238,6 +300,8 @@ export function openEventModal(options) {
       completed: status === "concluida",
       finance,
       clearFinance,
+      checklist: steps,
+      repeat: String(fd.get("repeat") || "none"),
     });
     close();
   });

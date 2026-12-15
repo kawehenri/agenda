@@ -5,6 +5,8 @@ import { confirmDialog } from "./ui/confirmDialog.js";
 import { askFinanceLaunch } from "./ui/financePrompt.js";
 import { showToast } from "./ui/toast.js";
 import { renderSearchResults } from "./ui/search.js";
+import { narrowCards, narrowEvents, narrowTransactions } from "./ui/filters.js";
+import { getCategories } from "./storage/agendaStorage.js";
 import { offerLocalImport, wireBackupControls } from "./ui/backup.js";
 import { renderNowCard } from "./ui/nowCard.js";
 import { renderTimeline } from "./ui/timeline.js";
@@ -87,6 +89,12 @@ function openEdit(id) {
     onDelete: (deleteId) => {
       requestDelete(deleteId);
     },
+    onStopRepeat: (recurrenceId) => {
+      run(async () => {
+        await state.stopAppointmentRecurrence(recurrenceId);
+        showToast("Repetição encerrada. O que já foi marcado permanece.");
+      });
+    },
   });
 }
 
@@ -120,13 +128,18 @@ function handlers() {
         }
       });
     },
+    onChecklist: (id, checklist) => {
+      run(() => state.updateEvent(id, { checklist }));
+    },
     onAdd: () => openCreate(),
     onSelectDate: (date) => {
       state.setSelectedDate(date);
       state.setView("today");
     },
     onToday: () => state.goToToday(),
-    onMonthChange: (monthISO) => state.setCalendarMonth(monthISO),
+    onMonthChange: (monthISO) => {
+      run(() => state.setCalendarMonth(monthISO));
+    },
   };
 }
 
@@ -145,10 +158,68 @@ function formatSync(iso) {
   return `${hours}:${minutes}`;
 }
 
+/** @param {string} view @param {{ status: string, category: string, period: string }} filters */
+function paintFilters(view, filters) {
+  const bar = document.getElementById("filter-bar");
+  if (!bar) return;
+  const statuses =
+    view === "kanban"
+      ? [
+          ["", "Status"],
+          ["a_fazer", "A fazer"],
+          ["em_andamento", "Em andamento"],
+          ["concluido", "Concluído"],
+        ]
+      : view === "finance"
+        ? [
+            ["", "Status"],
+            ["pendente", "Pendente"],
+            ["quitado", "Pago / Recebido"],
+          ]
+        : [
+            ["", "Status"],
+            ["pendente", "Pendente"],
+            ["em_andamento", "Em andamento"],
+            ["em_atraso", "Em atraso"],
+            ["concluida", "Concluída"],
+            ["cancelada", "Cancelada"],
+          ];
+  const categories = view === "kanban" ? [] : [["", "Categoria"], ...getCategories().map((item) => [item, item])];
+  const periods = [
+    ["", "Período"],
+    ["today", "Hoje"],
+    ["week", "Próximos 7 dias"],
+    ["month", "Este mês"],
+  ];
+  const select = (id, value, options) => `
+    <select id="${id}" data-filter="${id}">
+      ${options
+        .map(([option, label]) => `<option value="${option}" ${option === value ? "selected" : ""}>${label}</option>`)
+        .join("")}
+    </select>`;
+  bar.innerHTML = [
+    select("status", filters.status, statuses),
+    categories.length ? select("category", filters.category, categories) : "",
+    select("period", filters.period, periods),
+  ].join("");
+  bar.querySelectorAll("select").forEach((element) => {
+    element.addEventListener("change", () => {
+      const key = /** @type {HTMLSelectElement} */ (element).id;
+      if (key === "status" || key === "category" || key === "period") {
+        state.setFilter(key, /** @type {HTMLSelectElement} */ (element).value);
+      }
+    });
+  });
+}
+
 function render() {
   const current = state.getState();
   const h = handlers();
   const agenda = current.view !== "kanban" && current.view !== "finance";
+  const filters = current.filters || { status: "", category: "", period: "" };
+  const events = narrowEvents(current.events, filters);
+  const cards = narrowCards(current.cards, filters);
+  const transactions = narrowTransactions(current.transactions, filters);
 
   appShell.classList.toggle("app--kanban", current.view === "kanban");
   searchBar.hidden = false;
@@ -170,6 +241,7 @@ function render() {
   });
 
   syncNav(current.view);
+  paintFilters(current.view, filters);
   const syncLabel = document.getElementById("sync-label");
   if (syncLabel) {
     syncLabel.textContent = current.lastSyncedAt ? `Sincronizado às ${formatSync(current.lastSyncedAt)}` : "";
@@ -182,9 +254,9 @@ function render() {
 
   const searchSlot = document.createElement("div");
   const showingSearch = renderSearchResults(searchSlot, {
-    events: current.events,
-    cards: current.cards,
-    transactions: current.transactions,
+    events,
+    cards,
+    transactions,
     query: current.searchQuery,
     onOpenEvent: (id) => {
       const event = findEvent(id);
@@ -223,7 +295,7 @@ function render() {
 
   if (current.view === "calendar") {
     renderCalendarView(viewRoot, {
-      events: current.events,
+      events,
       selectedDate: current.selectedDate,
       calendarMonth: current.calendarMonth,
       onSelectDate: h.onSelectDate,
@@ -232,15 +304,16 @@ function render() {
     });
   } else if (current.view === "list") {
     renderListView(viewRoot, {
-      events: current.events,
+      events,
       onEdit: h.onEdit,
       onDelete: h.onDelete,
       onToggle: h.onToggle,
+      onChecklist: h.onChecklist,
       onAdd: h.onAdd,
     });
   } else if (current.view === "kanban") {
     renderKanbanView(viewRoot, {
-      cards: current.cards,
+      cards,
       onCreate: (data) => {
         run(async () => {
           await state.createCard(data);
@@ -277,10 +350,13 @@ function render() {
           showToast("Card excluído.");
         });
       },
+      onChecklist: (id, checklist) => {
+        run(() => state.updateCard(id, { checklist }));
+      },
     });
   } else if (current.view === "finance") {
     renderFinanceView(viewRoot, {
-      transactions: current.transactions,
+      transactions,
       summary: current.summary,
       financeMonth: current.financeMonth,
       onMonth: (month) => {
@@ -316,14 +392,15 @@ function render() {
     });
   } else {
     renderTodayView(viewRoot, {
-      events: current.events,
-      cards: current.cards,
-      transactions: current.transactions,
+      events,
+      cards,
+      transactions,
       financeMonth: current.financeMonth,
       selectedDate: current.selectedDate,
       onEdit: h.onEdit,
       onDelete: h.onDelete,
       onToggle: h.onToggle,
+      onChecklist: h.onChecklist,
       onAdd: h.onAdd,
       onSelectDate: h.onSelectDate,
       onOpenFinance: (tx) => {
@@ -354,7 +431,7 @@ function tickNow() {
       timelineSlot,
       current.events,
       current.selectedDate,
-      { onEdit: h.onEdit, onDelete: h.onDelete, onToggle: h.onToggle },
+      { onEdit: h.onEdit, onDelete: h.onDelete, onToggle: h.onToggle, onChecklist: h.onChecklist },
       now
     );
   }

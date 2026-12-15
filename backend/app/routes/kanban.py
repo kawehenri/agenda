@@ -10,7 +10,7 @@ from app.db import get_db
 from app.models.appointment import Appointment
 from app.models.kanban import KanbanCard
 from app.models.profile import Profile
-from app.schemas.common import KANBAN_COLUMNS, KanbanIn, KanbanPatch
+from app.schemas.common import KANBAN_COLUMNS, KanbanIn, KanbanPatch, clean_checklist
 from app.services.sync import align_finance_to_appointment
 
 router = APIRouter(prefix="/kanban", tags=["kanban"])
@@ -31,6 +31,7 @@ def to_out(row: KanbanCard) -> dict:
         "position": row.position,
         "dueDate": row.due_date.isoformat() if row.due_date else None,
         "appointmentId": str(row.appointment_id) if row.appointment_id else None,
+        "checklist": row.checklist or [],
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -119,6 +120,7 @@ def create_card(body: KanbanIn, user: Profile = Depends(get_current_user), db: S
         column_name="a_fazer",
         position=0,
         due_date=date.fromisoformat(body.due_date) if body.due_date else None,
+        checklist=clean_checklist(body.checklist),
         created_at=now,
         updated_at=now,
     )
@@ -156,6 +158,8 @@ def update_card(
     move = body.column is not None or body.position is not None
     if "due_date" in body.model_fields_set or body.clear_due_date:
         card.due_date = date.fromisoformat(body.due_date) if body.due_date else None
+    if "checklist" in body.model_fields_set:
+        card.checklist = clean_checklist(body.checklist)
     if move:
         place(db, user.id, card, column, body.position)
     card.updated_at = datetime.now(timezone.utc)

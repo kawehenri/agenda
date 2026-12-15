@@ -143,8 +143,9 @@ def create_transaction(body: FinanceIn, user: Profile = Depends(get_current_user
         created_at=now,
         updated_at=now,
     )
-    if body.repeat_monthly:
+    if body.repeat != "none" or body.repeat_monthly:
         due = date.fromisoformat(body.due_date)
+        interval = body.repeat if body.repeat != "none" else "monthly"
         rule = FinancialRecurrence(
             id=uuid.uuid4(),
             user_id=user.id,
@@ -153,6 +154,8 @@ def create_transaction(body: FinanceIn, user: Profile = Depends(get_current_user
             amount=body.amount,
             category=body.category or "Outro",
             day_of_month=due.day,
+            interval=interval,
+            anchor_date=due,
             active=True,
             created_at=now,
             updated_at=now,

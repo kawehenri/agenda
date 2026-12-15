@@ -1,6 +1,7 @@
 import { compareEvents, formatLongDate, formatWeekday, todayISO } from "../dateUtils.js";
 import { getStatusLabel, statusSortRank } from "../storage/agendaStorage.js";
 import { escapeHtml } from "../ui/toast.js";
+import { bindChecklist, checklistHtml } from "../ui/checklist.js";
 
 /**
  * @param {HTMLElement} root
@@ -9,6 +10,7 @@ import { escapeHtml } from "../ui/toast.js";
  *  onEdit: (id: string) => void,
  *  onDelete: (id: string) => void,
  *  onToggle: (id: string) => void,
+ *  onChecklist?: (id: string, checklist: object[]) => void,
  *  onAdd: () => void,
  * }} ctx
  */
@@ -80,6 +82,7 @@ export function renderListView(root, ctx) {
                   · <span class="status-pill status-pill--${escapeHtml(e.status)}">${escapeHtml(getStatusLabel(e.status))}</span>
                   ${e.description ? ` · ${escapeHtml(e.description)}` : ""}
                 </div>
+                ${checklistHtml(e.checklist)}
               </div>
               <div class="event-actions">
                 <button type="button" data-action="toggle">${done ? "Desfazer" : "Feito"}</button>
@@ -109,4 +112,9 @@ export function renderListView(root, ctx) {
     row.querySelector('[data-action="delete"]')?.addEventListener("click", () => ctx.onDelete(id));
     row.querySelector('[data-action="toggle"]')?.addEventListener("click", () => ctx.onToggle(id));
   });
+  bindChecklist(
+    root,
+    (id) => upcoming.find((event) => event.id === id),
+    (id, checklist) => ctx.onChecklist?.(id, checklist)
+  );
 }

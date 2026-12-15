@@ -1,21 +1,25 @@
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
 from app.db import get_db
-from app.models.appointment import Appointment
+from app.models.appointment import Appointment, AppointmentRecurrence
 from app.models.profile import Profile
-from app.schemas.common import CATEGORIES, STATUSES, AppointmentIn, AppointmentPatch
+from app.schemas.common import CATEGORIES, STATUSES, AppointmentIn, AppointmentPatch, clean_checklist
 from app.services.sync import (
     align_finance_to_appointment,
     apply_finance_payload,
+    attach_appointment_rule,
     briefs_for,
+    materialize_appointments,
     refresh_overdue,
+    stop_appointment_rule,
+    today_local,
 )
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
@@ -32,6 +36,8 @@ def to_out(row: Appointment, finance: dict | None = None) -> dict:
         "category": row.category,
         "status": row.status,
         "completed": row.status == "concluida",
+        "checklist": row.checklist or [],
+        "recurrenceId": str(row.recurrence_id) if row.recurrence_id else None,
         "finance": finance,
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
@@ -73,7 +79,18 @@ def get_owned(db: Session, user_id: uuid.UUID, event_id: uuid.UUID) -> Appointme
 
 
 @router.get("")
-def list_appointments(user: Profile = Depends(get_current_user), db: Session = Depends(get_db)):
+def list_appointments(
+    until: str | None = Query(None),
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    horizon = today_local() + timedelta(days=183)
+    if until:
+        try:
+            horizon = max(horizon, date.fromisoformat(until))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Data inválida.") from exc
+    materialize_appointments(db, user.id, horizon)
     refresh_overdue(db, user.id)
     db.commit()
     rows = db.scalars(
@@ -89,6 +106,9 @@ def create_appointment(body: AppointmentIn, user: Profile = Depends(get_current_
     row.created_at = datetime.now(timezone.utc)
     db.add(row)
     db.flush()
+    row.checklist = clean_checklist(body.checklist)
+    if body.repeat != "none":
+        attach_appointment_rule(db, row, body.repeat)
     finish_save(db, user.id, row, None, body)
     db.commit()
     db.refresh(row)
@@ -121,6 +141,12 @@ def update_appointment(
     if current.status not in STATUSES:
         raise HTTPException(status_code=422, detail="Status inválido.")
     apply_fields(row, current)
+    if "checklist" in body.model_fields_set:
+        row.checklist = clean_checklist(body.checklist)
+    if body.repeat in ("weekly", "biweekly", "monthly"):
+        attach_appointment_rule(db, row, body.repeat)
+    if body.clear_repeat:
+        stop_appointment_rule(db, row)
     payload = body if ("finance" in body.model_fields_set or body.clear_finance) else current
     if payload is current:
         current.finance = None
@@ -136,3 +162,18 @@ def delete_appointment(event_id: uuid.UUID, user: Profile = Depends(get_current_
     row = get_owned(db, user.id, event_id)
     db.delete(row)
     db.commit()
+
+
+@router.post("/recurrences/{recurrence_id}/stop")
+def stop_recurrence(
+    recurrence_id: uuid.UUID,
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rule = db.get(AppointmentRecurrence, recurrence_id)
+    if rule is None or rule.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Repetição não encontrada.")
+    rule.active = False
+    rule.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": str(rule.id), "active": False}

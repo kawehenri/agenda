@@ -1,4 +1,5 @@
 import { escapeHtml } from "../ui/toast.js";
+import { bindChecklist, checklistHtml } from "../ui/checklist.js";
 import { todayISO } from "../dateUtils.js";
 
 const COLUMNS = [
@@ -14,6 +15,7 @@ const COLUMNS = [
  *  onCreate: (data: object) => void,
  *  onMove: (id: string, column: string, position: number) => void,
  *  onDelete: (id: string) => void,
+ *  onChecklist: (id: string, checklist: object[]) => void,
  * }} ctx
  */
 export function renderKanbanView(root, ctx) {
@@ -38,6 +40,11 @@ export function renderKanbanView(root, ctx) {
             </header>
             ${card.description ? `<p class="kanban-card__desc">${escapeHtml(card.description)}</p>` : ""}
             ${card.dueDate ? `<p class="kanban-card__due">Prazo ${escapeHtml(formatDue(card.dueDate))}</p>` : ""}
+            ${checklistHtml(card.checklist)}
+            <form class="check-add" data-add-step="${escapeHtml(card.id)}">
+              <input name="text" type="text" maxlength="120" placeholder="Novo passo" />
+              <button type="submit" class="btn btn--text">Adicionar</button>
+            </form>
             <div class="kanban-card__move">${moves}</div>
           </article>
         `;
@@ -105,6 +112,23 @@ export function renderKanbanView(root, ctx) {
     btn.addEventListener("click", () => {
       const el = /** @type {HTMLElement} */ (btn);
       if (el.dataset.id && el.dataset.move) ctx.onMove(el.dataset.id, el.dataset.move, 9999);
+    });
+  });
+  bindChecklist(
+    root,
+    (id) => ctx.cards.find((card) => card.id === id),
+    (id, checklist) => ctx.onChecklist(id, checklist)
+  );
+  root.querySelectorAll("[data-add-step]").forEach((form) => {
+    form.addEventListener("mousedown", (event) => event.stopPropagation());
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const el = /** @type {HTMLFormElement} */ (event.currentTarget);
+      const id = el.dataset.addStep || "";
+      const text = String(new FormData(el).get("text") || "").trim();
+      const card = ctx.cards.find((item) => item.id === id);
+      if (!id || !text || !card || (card.checklist || []).length >= 20) return;
+      ctx.onChecklist(id, [...(card.checklist || []), { id: crypto.randomUUID(), text, done: false }]);
     });
   });
 
