@@ -4,19 +4,36 @@ import { openEventModal } from "./ui/eventModal.js";
 import { confirmDialog } from "./ui/confirmDialog.js";
 import { showToast } from "./ui/toast.js";
 import { renderSearchResults } from "./ui/search.js";
-import { wireBackupControls } from "./ui/backup.js";
+import { offerLocalImport, wireBackupControls } from "./ui/backup.js";
 import { renderNowCard } from "./ui/nowCard.js";
 import { renderTimeline } from "./ui/timeline.js";
 import { renderTodayView } from "./views/todayView.js";
 import { renderCalendarView } from "./views/calendarView.js";
 import { renderListView } from "./views/listView.js";
+import { renderKanbanView } from "./views/kanbanView.js";
+import { renderFinanceView } from "./views/financeView.js";
+import { hideAuthScreen, openPasswordDialog, renderAuthScreen } from "./auth/authView.js";
+import { currentSession, onAuthChange, signOut } from "./auth/session.js";
 
 const headerEl = /** @type {HTMLElement} */ (document.getElementById("app-header"));
 const mainEl = /** @type {HTMLElement} */ (document.getElementById("app-main"));
 const searchInput = /** @type {HTMLInputElement} */ (document.getElementById("search-input"));
+const searchBar = /** @type {HTMLElement} */ (document.querySelector(".search-bar"));
+const appShell = /** @type {HTMLElement} */ (document.getElementById("app-shell"));
+const authScreen = /** @type {HTMLElement} */ (document.getElementById("auth-screen"));
+
+const AGENDA_VIEWS = new Set(["today", "calendar", "list"]);
 
 function findEvent(id) {
-  return state.getState().events.find((e) => e.id === id) ?? null;
+  return state.getState().events.find((event) => event.id === id) ?? null;
+}
+
+function run(action) {
+  Promise.resolve()
+    .then(action)
+    .catch((err) => {
+      showToast(err instanceof Error ? err.message : "Não foi possível salvar.", "warn");
+    });
 }
 
 function openCreate(defaultDate) {
@@ -24,16 +41,14 @@ function openCreate(defaultDate) {
   openEventModal({
     defaultDate: date,
     onSave: (data) => {
-      try {
-        state.createEvent(data);
+      run(async () => {
+        await state.createEvent(data);
         if (data.date) {
           state.setSelectedDate(data.date);
           state.setView("today");
         }
         showToast("Adicionado.");
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : "Erro ao salvar.", "warn");
-      }
+      });
     },
   });
 }
@@ -44,12 +59,10 @@ function openEdit(id) {
   openEventModal({
     event,
     onSave: (data) => {
-      try {
-        state.updateEvent(id, data);
+      run(async () => {
+        await state.updateEvent(id, data);
         showToast("Salvo.");
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : "Erro ao salvar.", "warn");
-      }
+      });
     },
     onDelete: (deleteId) => {
       requestDelete(deleteId);
@@ -66,12 +79,10 @@ async function requestDelete(id) {
     danger: true,
   });
   if (!ok) return;
-  try {
-    state.deleteEvent(id);
+  run(async () => {
+    await state.deleteEvent(id);
     showToast("Excluído.");
-  } catch (err) {
-    showToast(err instanceof Error ? err.message : "Erro ao excluir.", "warn");
-  }
+  });
 }
 
 function handlers() {
@@ -79,7 +90,7 @@ function handlers() {
     onEdit: openEdit,
     onDelete: requestDelete,
     onToggle: (id) => {
-      state.toggleComplete(id);
+      run(() => state.toggleComplete(id));
     },
     onAdd: () => openCreate(),
     onSelectDate: (date) => {
@@ -93,35 +104,56 @@ function handlers() {
 
 function syncNav(view) {
   document.querySelectorAll(".view-nav__btn").forEach((btn) => {
-    const v = /** @type {HTMLElement} */ (btn).dataset.view;
-    btn.setAttribute("aria-current", v === view ? "page" : "false");
+    const value = /** @type {HTMLElement} */ (btn).dataset.view;
+    btn.setAttribute("aria-current", value === view ? "page" : "false");
   });
 }
 
 function render() {
-  const s = state.getState();
+  const current = state.getState();
   const h = handlers();
+  const agenda = AGENDA_VIEWS.has(current.view);
+
+  appShell.classList.toggle("app--kanban", current.view === "kanban");
+  searchBar.hidden = !agenda;
 
   renderHeader(headerEl, {
-    selectedDate: s.selectedDate,
+    selectedDate: current.selectedDate,
+    userEmail: current.userEmail,
+    showAdd: agenda,
     onToday: h.onToday,
     onAdd: h.onAdd,
+    onLogout: () => {
+      run(async () => {
+        await signOut();
+        state.resetSessionState();
+        showLoggedOut();
+      });
+    },
+    onPassword: () => openPasswordDialog(),
   });
 
-  syncNav(s.view);
+  syncNav(current.view);
+
+  if (!current.ready) {
+    mainEl.innerHTML = `<p class="empty-state__text">Carregando sua conta…</p>`;
+    return;
+  }
 
   const searchSlot = document.createElement("div");
-  const showingSearch = renderSearchResults(searchSlot, s.events, s.searchQuery, {
-    onOpen: (id) => {
-      const ev = findEvent(id);
-      if (!ev) return;
-      state.setSelectedDate(ev.date);
-      state.setView("today");
-      state.setSearchQuery("");
-      searchInput.value = "";
-      openEdit(id);
-    },
-  });
+  const showingSearch =
+    agenda &&
+    renderSearchResults(searchSlot, current.events, current.searchQuery, {
+      onOpen: (id) => {
+        const event = findEvent(id);
+        if (!event) return;
+        state.setSelectedDate(event.date);
+        state.setView("today");
+        state.setSearchQuery("");
+        searchInput.value = "";
+        openEdit(id);
+      },
+    });
 
   if (showingSearch) {
     mainEl.innerHTML = "";
@@ -133,27 +165,84 @@ function render() {
   const viewRoot = document.createElement("div");
   mainEl.appendChild(viewRoot);
 
-  if (s.view === "calendar") {
+  if (current.view === "calendar") {
     renderCalendarView(viewRoot, {
-      events: s.events,
-      selectedDate: s.selectedDate,
-      calendarMonth: s.calendarMonth,
+      events: current.events,
+      selectedDate: current.selectedDate,
+      calendarMonth: current.calendarMonth,
       onSelectDate: h.onSelectDate,
       onMonthChange: h.onMonthChange,
       onToday: h.onToday,
     });
-  } else if (s.view === "list") {
+  } else if (current.view === "list") {
     renderListView(viewRoot, {
-      events: s.events,
+      events: current.events,
       onEdit: h.onEdit,
       onDelete: h.onDelete,
       onToggle: h.onToggle,
       onAdd: h.onAdd,
     });
+  } else if (current.view === "kanban") {
+    renderKanbanView(viewRoot, {
+      cards: current.cards,
+      onCreate: (data) => {
+        run(async () => {
+          await state.createCard(data);
+          showToast(data.dueDate ? "Card criado e ligado à agenda." : "Card criado.");
+        });
+      },
+      onMove: (id, column, position) => {
+        run(() => state.updateCard(id, { column, position }));
+      },
+      onDelete: (id) => {
+        run(async () => {
+          const ok = await confirmDialog({
+            title: "Excluir este card?",
+            message: "Se houver prazo, o compromisso ligado também sai da agenda.",
+            confirmLabel: "Excluir",
+            cancelLabel: "Cancelar",
+            danger: true,
+          });
+          if (!ok) return;
+          await state.deleteCard(id);
+          showToast("Card excluído.");
+        });
+      },
+    });
+  } else if (current.view === "finance") {
+    renderFinanceView(viewRoot, {
+      transactions: current.transactions,
+      summary: current.summary,
+      financeMonth: current.financeMonth,
+      onMonth: (month) => {
+        run(() => state.setFinanceMonth(month));
+      },
+      onCreate: (data) => {
+        run(async () => {
+          await state.createTransaction(data);
+          if (data.dueDate && data.dueDate.slice(0, 7) !== state.getState().financeMonth) {
+            await state.setFinanceMonth(data.dueDate.slice(0, 7));
+          }
+          showToast("Lançamento salvo.");
+        });
+      },
+      onSettle: (id) => {
+        run(async () => {
+          await state.settleTransaction(id);
+          showToast("Status atualizado.");
+        });
+      },
+      onDelete: (id) => {
+        run(async () => {
+          await state.deleteTransaction(id);
+          showToast("Lançamento excluído.");
+        });
+      },
+    });
   } else {
     renderTodayView(viewRoot, {
-      events: s.events,
-      selectedDate: s.selectedDate,
+      events: current.events,
+      selectedDate: current.selectedDate,
       onEdit: h.onEdit,
       onDelete: h.onDelete,
       onToggle: h.onToggle,
@@ -163,10 +252,9 @@ function render() {
   }
 }
 
-/** Atualiza só Agora + destaques da timeline, sem remount completo. */
 function tickNow() {
-  const s = state.getState();
-  if (s.view !== "today" || s.searchQuery.trim()) return;
+  const current = state.getState();
+  if (current.view !== "today" || current.searchQuery.trim()) return;
   if (document.getElementById("modal-root")?.childElementCount) return;
 
   const nowSlot = /** @type {HTMLElement|null} */ (document.getElementById("now-slot"));
@@ -175,12 +263,12 @@ function tickNow() {
 
   const h = handlers();
   const now = new Date();
-  renderNowCard(nowSlot, s.events, s.selectedDate, now);
+  renderNowCard(nowSlot, current.events, current.selectedDate, now);
   if (timelineSlot) {
     renderTimeline(
       timelineSlot,
-      s.events,
-      s.selectedDate,
+      current.events,
+      current.selectedDate,
       { onEdit: h.onEdit, onDelete: h.onDelete, onToggle: h.onToggle },
       now
     );
@@ -191,7 +279,7 @@ function wireChrome() {
   document.querySelectorAll(".view-nav__btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const view = /** @type {HTMLElement} */ (btn).dataset.view;
-      if (view === "today" || view === "calendar" || view === "list") {
+      if (view === "today" || view === "calendar" || view === "list" || view === "kanban" || view === "finance") {
         state.setView(view);
       }
     });
@@ -208,15 +296,54 @@ function wireChrome() {
   wireBackupControls();
 }
 
-function init() {
-  const warning = state.loadFromStorage();
-  if (warning) {
-    showToast(warning.message, "warn");
-  }
+function showLoggedOut() {
+  appShell.hidden = true;
+  renderAuthScreen(authScreen, { onSuccess: () => enterApp() });
+}
 
+let entering = false;
+
+async function enterApp() {
+  if (entering) return;
+  entering = true;
+  try {
+    const session = await currentSession();
+    if (!session) {
+      showLoggedOut();
+      return;
+    }
+    hideAuthScreen(authScreen);
+    appShell.hidden = false;
+    state.setUserEmail(session.user?.email || "");
+    try {
+      await state.loadRemote();
+      await offerLocalImport();
+    } catch (err) {
+      state.markReady();
+      showToast(err instanceof Error ? err.message : "Não foi possível carregar os dados.", "warn");
+    }
+  } finally {
+    entering = false;
+  }
+}
+
+function init() {
   wireChrome();
   state.subscribe(render);
-  render();
+  onAuthChange((event, session) => {
+    if (event === "PASSWORD_RECOVERY") openPasswordDialog();
+    if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) enterApp();
+    if (event === "SIGNED_OUT") {
+      state.resetSessionState();
+      showLoggedOut();
+    }
+  });
+  currentSession()
+    .then((session) => {
+      if (session) return enterApp();
+      showLoggedOut();
+    })
+    .catch(() => showLoggedOut());
   window.setInterval(tickNow, 30000);
 }
 

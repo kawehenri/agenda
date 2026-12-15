@@ -768,3 +768,281 @@
     transform: translateY(0);
   }
 }
+
+.auth-screen {
+  position: relative;
+  z-index: 1;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+}
+
+.auth-screen[hidden] {
+  display: none !important;
+}
+
+.auth-card {
+  width: min(100%, 26rem);
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-soft);
+  padding: var(--space-5);
+}
+
+.auth-card__mark {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.auth-card__title {
+  font-size: var(--fs-xl);
+  margin-top: var(--space-2);
+}
+
+.auth-card__lead,
+.auth-card__note {
+  margin-top: var(--space-2);
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+}
+
+.auth-card__note {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+.auth-tabs {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+}
+
+.auth-tabs__btn {
+  min-height: 2.25rem;
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  color: var(--ink-muted);
+  font-weight: 650;
+}
+
+.auth-tabs__btn[aria-selected="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.auth-card .btn--primary {
+  width: 100%;
+}
+
+.kanban-form,
+.finance-form {
+  margin-bottom: var(--space-5);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.kanban {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.kanban-col__title {
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  margin-bottom: var(--space-2);
+}
+
+.kanban-col__title span {
+  color: var(--ink-muted);
+}
+
+.kanban-col__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 4rem;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.kanban-col__list.is-over {
+  outline: 2px solid var(--accent);
+}
+
+.kanban-col__empty {
+  color: var(--ink-faint);
+  font-size: var(--fs-sm);
+  padding: var(--space-2);
+}
+
+.kanban-card {
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  box-shadow: var(--shadow-soft);
+}
+
+.kanban-card.is-dragging {
+  opacity: 0.55;
+}
+
+.kanban-card__top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.kanban-card__title {
+  font-family: var(--font-body);
+  font-size: var(--fs-base);
+  font-weight: 650;
+}
+
+.kanban-card__desc,
+.kanban-card__due {
+  margin-top: var(--space-1);
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+}
+
+.kanban-card__move {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.finance-head {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-4);
+}
+
+.finance-month {
+  width: min(100%, 12rem);
+}
+
+.finance-month span {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.finance-summary {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.summary-card {
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-soft);
+}
+
+.summary-card p {
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+}
+
+.summary-card strong {
+  display: block;
+  margin-top: var(--space-1);
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: 550;
+}
+
+.summary-card__sub {
+  margin-top: var(--space-2);
+  font-size: var(--fs-xs);
+}
+
+.finance-list {
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+}
+
+.finance-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.finance-row__title {
+  font-weight: 650;
+}
+
+.finance-row__meta,
+.finance-empty {
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+  margin-top: var(--space-1);
+}
+
+.finance-row__side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.finance-row__side .is-in {
+  color: var(--accent);
+}
+
+.finance-row__side .is-out {
+  color: var(--danger);
+}
+
+.finance-row.is-settled .finance-row__title {
+  color: var(--ink-muted);
+}
+
+.finance-row__actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+@media (min-width: 768px) {
+  .kanban {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .kanban-card__move {
+    display: none;
+  }
+
+  .finance-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .finance-row__side {
+    align-items: flex-end;
+  }
+}

@@ -7,6 +7,10 @@
   padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px));
 }
 
+.app[hidden] {
+  display: none !important;
+}
+
 .app-header {
   position: sticky;
   top: 0;
@@ -99,7 +103,7 @@
   right: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
   background: color-mix(in srgb, var(--surface-strong) 92%, transparent);
@@ -215,5 +219,12 @@
 
   .app-footer {
     padding-bottom: var(--space-6);
+  }
+
+  .app--kanban .app-header__inner,
+  .app--kanban .app-main,
+  .app--kanban .view-nav,
+  .app--kanban .app-footer {
+    max-width: 72rem;
   }
 }

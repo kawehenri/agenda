@@ -1,0 +1,10 @@
+.env
+backend/.env
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.python-version
+*.log
+.DS_Store
+Thumbs.db

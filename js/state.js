@@ -1,25 +1,41 @@
-import * as agendaStorage from "./storage/agendaStorage.js";
+import { api } from "./api/client.js";
 import { todayISO } from "./dateUtils.js";
 
-/** @typedef {'today'|'calendar'|'list'} ViewName */
+/** @typedef {'today'|'calendar'|'list'|'kanban'|'finance'} ViewName */
 
 /**
  * @typedef {{
- *  events: import('./storage/agendaStorage.js').AgendaEvent[],
+ *  events: object[],
+ *  cards: object[],
+ *  transactions: object[],
+ *  summary: { month: string, totalReceber: number, totalPagar: number, saldoPrevisto: number, saldoRealizado: number } | null,
  *  view: ViewName,
  *  selectedDate: string,
  *  calendarMonth: string,
+ *  financeMonth: string,
  *  searchQuery: string,
+ *  userEmail: string,
+ *  ready: boolean,
  * }} AppState
  */
+
+function currentMonth() {
+  return todayISO().slice(0, 7);
+}
 
 /** @type {AppState} */
 let state = {
   events: [],
+  cards: [],
+  transactions: [],
+  summary: null,
   view: "today",
   selectedDate: todayISO(),
   calendarMonth: todayISO(),
+  financeMonth: currentMonth(),
   searchQuery: "",
+  userEmail: "",
+  ready: false,
 };
 
 /** @type {Set<(s: AppState) => void>} */
@@ -29,30 +45,64 @@ export function getState() {
   return state;
 }
 
+/** @param {(s: AppState) => void} fn */
 export function subscribe(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
 
 function emit() {
-  const snapshot = state;
-  for (const fn of listeners) fn(snapshot);
+  for (const fn of listeners) fn(state);
 }
 
+/** @param {Partial<AppState>} partial */
 function setState(partial) {
   state = { ...state, ...partial };
   emit();
 }
 
-export function loadFromStorage() {
-  const events = agendaStorage.getEvents();
-  setState({ events });
-  return agendaStorage.consumeStorageWarning();
+export async function loadRemote() {
+  const month = state.financeMonth;
+  const [events, cards, transactions, summary] = await Promise.all([
+    api("/appointments"),
+    api("/kanban/cards"),
+    api(`/finance/transactions?month=${month}`),
+    api(`/finance/summary?month=${month}`),
+  ]);
+  setState({
+    events: /** @type {object[]} */ (events),
+    cards: /** @type {object[]} */ (cards),
+    transactions: /** @type {object[]} */ (transactions),
+    summary,
+    ready: true,
+  });
 }
 
-export function refreshEvents() {
-  setState({ events: agendaStorage.getEvents() });
-  return agendaStorage.consumeStorageWarning();
+async function reloadEvents() {
+  const events = /** @type {object[]} */ (await api("/appointments"));
+  setState({ events });
+}
+
+async function reloadCards() {
+  const cards = /** @type {object[]} */ (await api("/kanban/cards"));
+  setState({ cards });
+}
+
+async function reloadFinance() {
+  const month = state.financeMonth;
+  const [transactions, summary] = await Promise.all([
+    api(`/finance/transactions?month=${month}`),
+    api(`/finance/summary?month=${month}`),
+  ]);
+  setState({
+    transactions: /** @type {object[]} */ (transactions),
+    summary,
+  });
+}
+
+/** @param {string} email */
+export function setUserEmail(email) {
+  setState({ userEmail: email });
 }
 
 /** @param {ViewName} view */
@@ -62,19 +112,12 @@ export function setView(view) {
 
 /** @param {string} dateISO */
 export function setSelectedDate(dateISO) {
-  setState({
-    selectedDate: dateISO,
-    calendarMonth: dateISO,
-  });
+  setState({ selectedDate: dateISO, calendarMonth: dateISO });
 }
 
 export function goToToday() {
   const t = todayISO();
-  setState({
-    selectedDate: t,
-    calendarMonth: t,
-    view: "today",
-  });
+  setState({ selectedDate: t, calendarMonth: t, view: "today" });
 }
 
 /** @param {string} monthISO */
@@ -87,53 +130,113 @@ export function setSearchQuery(query) {
   setState({ searchQuery: query });
 }
 
-/**
- * @param {Parameters<typeof agendaStorage.createEvent>[0]} data
- */
-export function createEvent(data) {
-  const { event } = agendaStorage.createEvent(data);
-  refreshEvents();
+/** @param {string} month */
+export async function setFinanceMonth(month) {
+  setState({ financeMonth: month });
+  await reloadFinance();
+}
+
+/** @param {object} data */
+export async function createEvent(data) {
+  const event = await api("/appointments", { method: "POST", body: data });
+  await reloadEvents();
   return event;
 }
 
-/**
- * @param {string} id
- * @param {Parameters<typeof agendaStorage.updateEvent>[1]} patch
- */
-export function updateEvent(id, patch) {
-  const { event } = agendaStorage.updateEvent(id, patch);
-  refreshEvents();
+/** @param {string} id @param {object} patch */
+export async function updateEvent(id, patch) {
+  const event = await api(`/appointments/${id}`, { method: "PATCH", body: patch });
+  await reloadEvents();
   return event;
 }
 
 /** @param {string} id */
-export function deleteEvent(id) {
-  agendaStorage.deleteEvent(id);
-  refreshEvents();
+export async function deleteEvent(id) {
+  await api(`/appointments/${id}`, { method: "DELETE" });
+  await reloadEvents();
+  await reloadCards();
 }
 
 /** @param {string} id */
-export function toggleComplete(id) {
-  agendaStorage.toggleComplete(id);
-  refreshEvents();
+export async function toggleComplete(id) {
+  const event = state.events.find((item) => item.id === id);
+  if (!event) throw new Error("Compromisso não encontrado.");
+  const status = event.status === "concluida" ? "pendente" : "concluida";
+  await api(`/appointments/${id}`, { method: "PATCH", body: { status } });
+  await reloadEvents();
 }
 
-/**
- * @param {string} id
- * @param {string} status
- */
-export function setStatus(id, status) {
-  agendaStorage.setStatus(id, status);
-  refreshEvents();
+/** @param {object} data */
+export async function createCard(data) {
+  const card = await api("/kanban/cards", { method: "POST", body: data });
+  await reloadCards();
+  if (data.dueDate) await reloadEvents();
+  return card;
 }
 
-/** @param {unknown} data */
-export function mergeBackup(data) {
-  const result = agendaStorage.mergeFromBackup(data);
-  refreshEvents();
-  return result;
+/** @param {string} id @param {object} patch */
+export async function updateCard(id, patch) {
+  const card = await api(`/kanban/cards/${id}`, { method: "PATCH", body: patch });
+  await reloadCards();
+  await reloadEvents();
+  return card;
 }
 
-export function getExportPayload() {
-  return agendaStorage.exportPayload();
+/** @param {string} id */
+export async function deleteCard(id) {
+  await api(`/kanban/cards/${id}`, { method: "DELETE" });
+  await reloadCards();
+  await reloadEvents();
+}
+
+/** @param {object} data */
+export async function createTransaction(data) {
+  const row = await api("/finance/transactions", { method: "POST", body: data });
+  await reloadFinance();
+  return row;
+}
+
+/** @param {string} id @param {object} patch */
+export async function updateTransaction(id, patch) {
+  const row = await api(`/finance/transactions/${id}`, { method: "PATCH", body: patch });
+  await reloadFinance();
+  return row;
+}
+
+/** @param {string} id */
+export async function settleTransaction(id) {
+  const row = await api(`/finance/transactions/${id}/settle`, { method: "POST" });
+  await reloadFinance();
+  return row;
+}
+
+/** @param {string} id */
+export async function deleteTransaction(id) {
+  await api(`/finance/transactions/${id}`, { method: "DELETE" });
+  await reloadFinance();
+}
+
+/** @param {object} data */
+export async function mergeBackup(data) {
+  return api("/backup/import", { method: "POST", body: data });
+}
+
+export async function getExportPayload() {
+  return api("/backup/export");
+}
+
+export function markReady() {
+  setState({ ready: true });
+}
+
+export function resetSessionState() {
+  setState({
+    events: [],
+    cards: [],
+    transactions: [],
+    summary: null,
+    ready: false,
+    userEmail: "",
+    searchQuery: "",
+  });
 }

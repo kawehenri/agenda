@@ -18,7 +18,14 @@
     <link rel="stylesheet" href="css/components.css" />
   </head>
   <body>
-    <div class="app">
+    <div id="auth-screen" class="auth-screen">
+      <div class="auth-card">
+        <p class="auth-card__mark">Agenda</p>
+        <h1 class="auth-card__title">Sua conta</h1>
+        <p class="auth-card__lead">Carregando…</p>
+      </div>
+    </div>
+    <div class="app" id="app-shell" hidden>
       <header class="app-header" id="app-header"></header>
 
       <div class="search-bar">
@@ -34,8 +41,10 @@
 
       <nav class="view-nav" aria-label="Visões">
         <button type="button" class="view-nav__btn" data-view="today" aria-current="page">Hoje</button>
-        <button type="button" class="view-nav__btn" data-view="calendar">Calendário</button>
+        <button type="button" class="view-nav__btn" data-view="calendar" aria-label="Calendário">Mês</button>
         <button type="button" class="view-nav__btn" data-view="list">Lista</button>
+        <button type="button" class="view-nav__btn" data-view="kanban">Kanban</button>
+        <button type="button" class="view-nav__btn" data-view="finance" aria-label="Financeiro">Contas</button>
       </nav>
 
       <main class="app-main" id="app-main" tabindex="-1"></main>
@@ -44,7 +53,7 @@
         <button type="button" id="btn-export">Exportar backup</button>
         <button type="button" id="btn-import">Importar backup</button>
         <input type="file" id="import-file" class="visually-hidden" accept="application/json,.json" />
-        <span>Dados salvos neste navegador</span>
+        <span>Backup JSON da sua conta</span>
       </footer>
     </div>
 
