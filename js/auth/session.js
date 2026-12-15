@@ -4,6 +4,12 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "../config
 /** @type {import('https://esm.sh/@supabase/supabase-js@2.47.10').SupabaseClient | null} */
 let client = null;
 
+function isIosWebKit() {
+  const ua = navigator.userAgent || "";
+  if (/iP(ad|hone|od)/.test(ua)) return true;
+  return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+}
+
 export function getSupabase() {
   if (!isSupabaseConfigured()) return null;
   if (!client) {
@@ -12,6 +18,9 @@ export function getSupabase() {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
+        // getSession espera navigator.locks sem prazo. No Safari do iPad esse
+        // pedido pode nunca resolver, e a tela fica em "Carregando…" para sempre.
+        ...(isIosWebKit() ? { lock: async (_name, _acquireTimeout, fn) => await fn() } : {}),
       },
     });
   }

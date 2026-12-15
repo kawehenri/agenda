@@ -475,6 +475,9 @@ async function enterApp() {
       state.markReady();
       showToast(err instanceof Error ? err.message : "Não foi possível carregar os dados.", "warn");
     }
+  } catch (err) {
+    showLoggedOut();
+    showToast(err instanceof Error ? err.message : "Não foi possível carregar os dados.", "warn");
   } finally {
     entering = false;
   }

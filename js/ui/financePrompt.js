@@ -92,24 +92,26 @@ export function askFinanceLaunch(source, persist) {
         button.textContent = "Salvando…";
         button.setAttribute("aria-busy", "true");
       }
+      let failed = false;
       try {
         if (persist) await persist(payload);
-        saving = false;
-        finish(payload);
       } catch (err) {
-        saving = false;
+        failed = true;
         const message = err instanceof Error ? err.message : "Não foi possível salvar.";
         if (error) {
           error.textContent = message;
           error.removeAttribute("hidden");
         }
         showToast(message, "warn");
-        if (button) {
+      } finally {
+        saving = false;
+        if (failed && button && button.isConnected) {
           button.disabled = false;
           button.textContent = "Lançar pendente";
           button.setAttribute("aria-busy", "false");
         }
       }
+      if (!failed) finish(payload);
     });
 
     document.addEventListener("keydown", onKey);

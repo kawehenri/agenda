@@ -4,6 +4,11 @@ import { escapeHtml, showToast } from "./toast.js";
 
 const FINANCE_CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Salário", "Outro"];
 
+function newStepId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `step_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /**
  * @param {{
  *  event?: object|null,
@@ -233,7 +238,7 @@ export function openEventModal(options) {
     const input = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#field-step"));
     const text = input?.value.trim() || "";
     if (!text || steps.length >= 20) return;
-    steps.push({ id: crypto.randomUUID(), text, done: false });
+    steps.push({ id: newStepId(), text, done: false });
     if (input) input.value = "";
     paintSteps();
   });
@@ -307,6 +312,8 @@ export function openEventModal(options) {
     if (busy) return;
     setBusy(true);
     showError("");
+    let savedOk = false;
+    let savedPartial = false;
     try {
       await onSave({
         title,
@@ -322,21 +329,25 @@ export function openEventModal(options) {
         checklist: steps,
         repeat: String(fd.get("repeat") || "none"),
       });
-      setBusy(false);
-      close();
+      savedOk = true;
     } catch (err) {
-      const saved = Boolean(err && typeof err === "object" && /** @type {{ saved?: boolean }} */ (err).saved);
-      setBusy(false);
+      savedPartial = Boolean(err && typeof err === "object" && /** @type {{ saved?: boolean }} */ (err).saved);
       const message = err instanceof Error ? err.message : "Não foi possível salvar.";
       showError(message);
       showToast(message, "warn");
-      if (saved) {
-        const submitBtn = /** @type {HTMLButtonElement|null} */ (backdrop.querySelector('#event-form button[type="submit"]'));
-        if (submitBtn) {
-          submitBtn.type = "button";
-          submitBtn.textContent = "Fechar";
-          submitBtn.onclick = () => close();
-        }
+    } finally {
+      setBusy(false);
+    }
+    if (savedOk) {
+      close();
+      return;
+    }
+    if (savedPartial) {
+      const submitBtn = /** @type {HTMLButtonElement|null} */ (backdrop.querySelector('#event-form button[type="submit"]'));
+      if (submitBtn) {
+        submitBtn.type = "button";
+        submitBtn.textContent = "Fechar";
+        submitBtn.onclick = () => close();
       }
     }
   });

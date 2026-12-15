@@ -2,6 +2,11 @@ import { escapeHtml, showToast } from "../ui/toast.js";
 import { bindChecklist, checklistHtml } from "../ui/checklist.js";
 import { todayISO } from "../dateUtils.js";
 
+function newStepId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `step_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 const COLUMNS = [
   { id: "a_fazer", label: "A Fazer" },
   { id: "em_andamento", label: "Em Andamento" },
@@ -164,7 +169,7 @@ export function renderKanbanView(root, ctx) {
       const text = String(new FormData(el).get("text") || "").trim();
       const card = ctx.cards.find((item) => item.id === id);
       if (!id || !text || !card || (card.checklist || []).length >= 20) return;
-      ctx.onChecklist(id, [...(card.checklist || []), { id: crypto.randomUUID(), text, done: false }]);
+      ctx.onChecklist(id, [...(card.checklist || []), { id: newStepId(), text, done: false }]);
     });
   });
 
