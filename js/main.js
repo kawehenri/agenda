@@ -22,8 +22,6 @@ const searchBar = /** @type {HTMLElement} */ (document.querySelector(".search-ba
 const appShell = /** @type {HTMLElement} */ (document.getElementById("app-shell"));
 const authScreen = /** @type {HTMLElement} */ (document.getElementById("auth-screen"));
 
-const AGENDA_VIEWS = new Set(["today", "calendar", "list"]);
-
 function findEvent(id) {
   return state.getState().events.find((event) => event.id === id) ?? null;
 }
@@ -112,10 +110,10 @@ function syncNav(view) {
 function render() {
   const current = state.getState();
   const h = handlers();
-  const agenda = AGENDA_VIEWS.has(current.view);
+  const agenda = current.view !== "kanban" && current.view !== "finance";
 
   appShell.classList.toggle("app--kanban", current.view === "kanban");
-  searchBar.hidden = !agenda;
+  searchBar.hidden = false;
 
   renderHeader(headerEl, {
     selectedDate: current.selectedDate,
@@ -141,19 +139,35 @@ function render() {
   }
 
   const searchSlot = document.createElement("div");
-  const showingSearch =
-    agenda &&
-    renderSearchResults(searchSlot, current.events, current.searchQuery, {
-      onOpen: (id) => {
-        const event = findEvent(id);
-        if (!event) return;
-        state.setSelectedDate(event.date);
-        state.setView("today");
+  const showingSearch = renderSearchResults(searchSlot, {
+    events: current.events,
+    cards: current.cards,
+    transactions: current.transactions,
+    query: current.searchQuery,
+    onOpenEvent: (id) => {
+      const event = findEvent(id);
+      if (!event) return;
+      state.setSelectedDate(event.date);
+      state.setView("today");
+      state.setSearchQuery("");
+      searchInput.value = "";
+      openEdit(id);
+    },
+    onOpenCard: () => {
+      state.setView("kanban");
+      state.setSearchQuery("");
+      searchInput.value = "";
+    },
+    onOpenFinance: (tx) => {
+      run(async () => {
+        const month = String(tx.dueDate || "").slice(0, 7);
+        if (month && month !== state.getState().financeMonth) await state.setFinanceMonth(month);
+        state.setView("finance");
         state.setSearchQuery("");
         searchInput.value = "";
-        openEdit(id);
-      },
-    });
+      });
+    },
+  });
 
   if (showingSearch) {
     mainEl.innerHTML = "";
@@ -238,16 +252,30 @@ function render() {
           showToast("Lançamento excluído.");
         });
       },
+      onStop: (id) => {
+        run(async () => {
+          await state.stopRecurrence(id);
+          showToast("Repetição encerrada. O que já foi lançado permanece.");
+        });
+      },
     });
   } else {
     renderTodayView(viewRoot, {
       events: current.events,
+      transactions: current.transactions,
       selectedDate: current.selectedDate,
       onEdit: h.onEdit,
       onDelete: h.onDelete,
       onToggle: h.onToggle,
       onAdd: h.onAdd,
       onSelectDate: h.onSelectDate,
+      onOpenFinance: (tx) => {
+        run(async () => {
+          const month = String(tx.dueDate || "").slice(0, 7);
+          if (month && month !== state.getState().financeMonth) await state.setFinanceMonth(month);
+          state.setView("finance");
+        });
+      },
     });
   }
 }

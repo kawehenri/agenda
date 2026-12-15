@@ -38,6 +38,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
                 signing_key.key,
                 algorithms=[alg],
                 audience="authenticated",
+                leeway=10,
                 options={"require": ["exp", "sub"]},
             )
         elif alg == "HS256":
@@ -48,6 +49,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
                 settings.jwt_secret,
                 algorithms=["HS256"],
                 audience="authenticated",
+                leeway=10,
                 options={"require": ["exp", "sub"]},
             )
         else:

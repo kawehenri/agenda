@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
 from app.db import get_db
-from app.models.finance import FinancialTransaction
+from app.models.finance import FinancialRecurrence, FinancialTransaction
 from app.models.profile import Profile
 from app.schemas.common import FINANCE_KINDS, FINANCE_STATUSES, MONTH_RE, FinanceIn, FinancePatch
+from app.services.sync import materialize_month, month_bounds, on_finance_status, refresh_overdue, today_local
 
 router = APIRouter(prefix="/finance", tags=["finance"])
 
@@ -40,6 +41,8 @@ def to_out(row: FinancialTransaction) -> dict:
         "paidDate": row.paid_date.isoformat() if row.paid_date else None,
         "category": row.category,
         "status": row.status,
+        "appointmentId": str(row.appointment_id) if row.appointment_id else None,
+        "recurrenceId": str(row.recurrence_id) if row.recurrence_id else None,
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -47,6 +50,7 @@ def to_out(row: FinancialTransaction) -> dict:
 
 def in_month(db: Session, user_id: uuid.UUID, month: str) -> list[FinancialTransaction]:
     start, end = parse_month(month)
+    materialize_month(db, user_id, start, end)
     return list(
         db.scalars(
             select(FinancialTransaction)
@@ -92,12 +96,30 @@ def summarize(rows: list[FinancialTransaction], month: str) -> dict:
 
 @router.get("/summary")
 def summary(month: str = Query(...), user: Profile = Depends(get_current_user), db: Session = Depends(get_db)):
-    return summarize(in_month(db, user.id, month), month)
+    rows = in_month(db, user.id, month)
+    db.commit()
+    return summarize(rows, month)
 
 
 @router.get("/transactions")
-def list_transactions(month: str = Query(...), user: Profile = Depends(get_current_user), db: Session = Depends(get_db)):
-    return [to_out(row) for row in in_month(db, user.id, month)]
+def list_transactions(
+    month: str | None = Query(None),
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if month:
+        rows = in_month(db, user.id, month)
+        db.commit()
+        return [to_out(row) for row in rows]
+    start, end = month_bounds(today_local())
+    materialize_month(db, user.id, start, end)
+    db.commit()
+    rows = db.scalars(
+        select(FinancialTransaction)
+        .where(FinancialTransaction.user_id == user.id)
+        .order_by(FinancialTransaction.due_date, FinancialTransaction.created_at)
+    ).all()
+    return [to_out(row) for row in rows]
 
 
 @router.post("/transactions", status_code=201)
@@ -105,7 +127,7 @@ def create_transaction(body: FinanceIn, user: Profile = Depends(get_current_user
     now = datetime.now(timezone.utc)
     paid = date.fromisoformat(body.paid_date) if body.paid_date else None
     if body.status == "quitado" and paid is None:
-        paid = date.today()
+        paid = today_local()
     if body.status == "pendente":
         paid = None
     row = FinancialTransaction(
@@ -121,6 +143,23 @@ def create_transaction(body: FinanceIn, user: Profile = Depends(get_current_user
         created_at=now,
         updated_at=now,
     )
+    if body.repeat_monthly:
+        due = date.fromisoformat(body.due_date)
+        rule = FinancialRecurrence(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            kind=body.kind,
+            description=body.description,
+            amount=body.amount,
+            category=body.category or "Outro",
+            day_of_month=due.day,
+            active=True,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(rule)
+        db.flush()
+        row.recurrence_id = rule.id
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -161,9 +200,11 @@ def update_transaction(
             raise HTTPException(status_code=422, detail="Status inválido.")
         row.status = body.status
         if body.status == "quitado" and row.paid_date is None:
-            row.paid_date = date.today()
+            row.paid_date = today_local()
         if body.status == "pendente":
             row.paid_date = None
+        on_finance_status(db, row)
+        refresh_overdue(db, user.id)
     row.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(row)
@@ -180,8 +221,10 @@ def settle_transaction(tx_id: uuid.UUID, user: Profile = Depends(get_current_use
         row.paid_date = None
     else:
         row.status = "quitado"
-        row.paid_date = date.today()
+        row.paid_date = today_local()
     row.updated_at = datetime.now(timezone.utc)
+    on_finance_status(db, row)
+    refresh_overdue(db, user.id)
     db.commit()
     db.refresh(row)
     return to_out(row)
@@ -194,3 +237,18 @@ def delete_transaction(tx_id: uuid.UUID, user: Profile = Depends(get_current_use
         raise HTTPException(status_code=404, detail="Lançamento não encontrado.")
     db.delete(row)
     db.commit()
+
+
+@router.post("/recurrences/{recurrence_id}/stop")
+def stop_recurrence(
+    recurrence_id: uuid.UUID,
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rule = db.get(FinancialRecurrence, recurrence_id)
+    if rule is None or rule.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Repetição não encontrada.")
+    rule.active = False
+    rule.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": str(rule.id), "active": False}

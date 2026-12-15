@@ -2,6 +2,8 @@ import { getCategories, getStatuses, getStatusLabel, isValidStatus } from "../st
 import { todayISO, isValidDateISO, isValidTime } from "../dateUtils.js";
 import { escapeHtml } from "./toast.js";
 
+const FINANCE_CATEGORIES = ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Salário", "Outro"];
+
 /**
  * @param {{
  *  event?: object|null,
@@ -26,6 +28,7 @@ export function openEventModal(options) {
     description: event?.description ?? "",
     category: event?.category ?? "Pessoal",
     status: event?.status && isValidStatus(event.status) ? event.status : event?.completed ? "concluida" : "pendente",
+    finance: event?.finance ?? null,
   };
 
   const categoryOptions = categories
@@ -81,6 +84,43 @@ export function openEventModal(options) {
             <select id="field-status" name="status">${statusOptions}</select>
           </div>
         </div>
+        <div class="field field--check">
+          <input id="field-has-value" name="hasValue" type="checkbox" ${values.finance ? "checked" : ""} />
+          <label for="field-has-value">Tem valor?</label>
+        </div>
+        <div class="finance-extra" id="finance-fields" ${values.finance ? "" : "hidden"}>
+          <div class="field-row">
+            <div class="field">
+              <label for="field-finance-kind">Tipo</label>
+              <select id="field-finance-kind" name="financeKind">
+                <option value="receita" ${values.finance?.kind === "receita" ? "selected" : ""}>Receber</option>
+                <option value="despesa" ${!values.finance || values.finance.kind === "despesa" ? "selected" : ""}>Pagar</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="field-finance-amount">Valor</label>
+              <input id="field-finance-amount" name="financeAmount" type="number" min="0.01" step="0.01" value="${values.finance ? escapeHtml(String(values.finance.amount)) : ""}" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="field-finance-category">Categoria financeira</label>
+              <select id="field-finance-category" name="financeCategory">
+                ${FINANCE_CATEGORIES.map(
+                  (item) =>
+                    `<option value="${escapeHtml(item)}" ${item === (values.finance?.category || "Outro") ? "selected" : ""}>${escapeHtml(item)}</option>`
+                ).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label for="field-finance-status">Situação</label>
+              <select id="field-finance-status" name="financeStatus">
+                <option value="pendente" ${values.finance?.status !== "quitado" ? "selected" : ""}>Pendente</option>
+                <option value="quitado" ${values.finance?.status === "quitado" ? "selected" : ""}>Pago / Recebido</option>
+              </select>
+            </div>
+          </div>
+        </div>
         <p class="form-error" id="form-error" hidden></p>
         <div class="modal__actions ${isEdit ? "modal__actions--split" : ""}">
           ${isEdit ? `<button type="button" class="btn btn--text action-delete" data-action="delete">Excluir</button>` : "<span></span>"}
@@ -124,6 +164,11 @@ export function openEventModal(options) {
   });
 
   const form = /** @type {HTMLFormElement} */ (backdrop.querySelector("#event-form"));
+  backdrop.querySelector("#field-has-value")?.addEventListener("change", (changeEvent) => {
+    const box = /** @type {HTMLInputElement} */ (changeEvent.currentTarget);
+    const extra = backdrop.querySelector("#finance-fields");
+    if (extra) extra.toggleAttribute("hidden", !box.checked);
+  });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const fd = new FormData(form);
@@ -162,6 +207,26 @@ export function openEventModal(options) {
       return;
     }
 
+    const hasValue = /** @type {HTMLInputElement} */ (form.querySelector("#field-has-value")).checked;
+    /** @type {object|null} */
+    let finance = null;
+    let clearFinance = false;
+    if (hasValue) {
+      const amount = Number(fd.get("financeAmount"));
+      if (!(amount > 0)) {
+        showError("Informe um valor maior que zero.");
+        return;
+      }
+      finance = {
+        kind: String(fd.get("financeKind") || "despesa"),
+        amount,
+        category: String(fd.get("financeCategory") || "Outro"),
+        status: String(fd.get("financeStatus") || "pendente"),
+      };
+    } else if (event?.finance) {
+      clearFinance = true;
+    }
+
     onSave({
       title,
       date,
@@ -171,6 +236,8 @@ export function openEventModal(options) {
       category,
       status,
       completed: status === "concluida",
+      finance,
+      clearFinance,
     });
     close();
   });

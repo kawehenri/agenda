@@ -11,11 +11,17 @@ from app.db import get_db
 from app.models.appointment import Appointment
 from app.models.profile import Profile
 from app.schemas.common import CATEGORIES, STATUSES, AppointmentIn, AppointmentPatch
+from app.services.sync import (
+    align_finance_to_appointment,
+    apply_finance_payload,
+    briefs_for,
+    refresh_overdue,
+)
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
 
-def to_out(row: Appointment) -> dict:
+def to_out(row: Appointment, finance: dict | None = None) -> dict:
     return {
         "id": str(row.id),
         "title": row.title,
@@ -26,9 +32,15 @@ def to_out(row: Appointment) -> dict:
         "category": row.category,
         "status": row.status,
         "completed": row.status == "concluida",
+        "finance": finance,
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
     }
+
+
+def with_finance(db: Session, user_id: uuid.UUID, rows: list[Appointment]) -> list[dict]:
+    linked = briefs_for(db, user_id, [row.id for row in rows])
+    return [to_out(row, linked.get(row.id)) for row in rows]
 
 
 def apply_fields(row: Appointment, data: AppointmentIn) -> None:
@@ -44,6 +56,15 @@ def apply_fields(row: Appointment, data: AppointmentIn) -> None:
     row.updated_at = datetime.now(timezone.utc)
 
 
+def finish_save(db: Session, user_id: uuid.UUID, row: Appointment, previous: str | None, body: AppointmentIn | AppointmentPatch) -> None:
+    if body.finance is not None and body.finance.status == "quitado" and row.status != "cancelada":
+        row.status = "concluida"
+        row.completed = True
+    apply_finance_payload(db, row, body.finance, body.clear_finance)
+    align_finance_to_appointment(db, row, previous)
+    refresh_overdue(db, user_id)
+
+
 def get_owned(db: Session, user_id: uuid.UUID, event_id: uuid.UUID) -> Appointment:
     row = db.get(Appointment, event_id)
     if row is None or row.user_id != user_id:
@@ -53,10 +74,12 @@ def get_owned(db: Session, user_id: uuid.UUID, event_id: uuid.UUID) -> Appointme
 
 @router.get("")
 def list_appointments(user: Profile = Depends(get_current_user), db: Session = Depends(get_db)):
+    refresh_overdue(db, user.id)
+    db.commit()
     rows = db.scalars(
         select(Appointment).where(Appointment.user_id == user.id).order_by(Appointment.date, Appointment.start_time)
     ).all()
-    return [to_out(row) for row in rows]
+    return with_finance(db, user.id, list(rows))
 
 
 @router.post("", status_code=201)
@@ -65,9 +88,11 @@ def create_appointment(body: AppointmentIn, user: Profile = Depends(get_current_
     apply_fields(row, body)
     row.created_at = datetime.now(timezone.utc)
     db.add(row)
+    db.flush()
+    finish_save(db, user.id, row, None, body)
     db.commit()
     db.refresh(row)
-    return to_out(row)
+    return with_finance(db, user.id, [row])[0]
 
 
 @router.patch("/{event_id}")
@@ -78,6 +103,7 @@ def update_appointment(
     db: Session = Depends(get_db),
 ):
     row = get_owned(db, user.id, event_id)
+    previous = row.status
     try:
         current = AppointmentIn(
             title=body.title if body.title is not None else row.title,
@@ -95,9 +121,14 @@ def update_appointment(
     if current.status not in STATUSES:
         raise HTTPException(status_code=422, detail="Status inválido.")
     apply_fields(row, current)
+    payload = body if ("finance" in body.model_fields_set or body.clear_finance) else current
+    if payload is current:
+        current.finance = None
+        current.clear_finance = False
+    finish_save(db, user.id, row, previous, payload if payload is body else current)
     db.commit()
     db.refresh(row)
-    return to_out(row)
+    return with_finance(db, user.id, [row])[0]
 
 
 @router.delete("/{event_id}", status_code=204)

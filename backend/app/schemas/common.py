@@ -36,6 +36,35 @@ def _parse_time(value: str | None) -> str | None:
     return value
 
 
+class AppointmentFinanceIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    kind: str
+    amount: Decimal = Field(gt=0)
+    category: str = "Outro"
+    status: str = "pendente"
+
+    @field_validator("kind")
+    @classmethod
+    def clean_kind(cls, value: str) -> str:
+        if value not in FINANCE_KINDS:
+            raise ValueError("Tipo inválido.")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def clean_status(cls, value: str) -> str:
+        if value not in FINANCE_STATUSES:
+            raise ValueError("Status inválido.")
+        return value
+
+    @field_validator("category")
+    @classmethod
+    def clean_category(cls, value: str) -> str:
+        text = (value or "Outro").strip() or "Outro"
+        return text[:40]
+
+
 class AppointmentIn(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -46,6 +75,8 @@ class AppointmentIn(BaseModel):
     description: str = ""
     category: str = "Pessoal"
     status: str = "pendente"
+    finance: AppointmentFinanceIn | None = None
+    clear_finance: bool = Field(default=False, alias="clearFinance")
 
     @field_validator("title")
     @classmethod
@@ -100,6 +131,8 @@ class AppointmentPatch(BaseModel):
     description: str | None = None
     category: str | None = None
     status: str | None = None
+    finance: AppointmentFinanceIn | None = None
+    clear_finance: bool = Field(default=False, alias="clearFinance")
 
 
 class KanbanIn(BaseModel):
@@ -161,6 +194,7 @@ class FinanceIn(BaseModel):
     paid_date: str | None = Field(default=None, alias="paidDate")
     category: str = "Outro"
     status: str = "pendente"
+    repeat_monthly: bool = Field(default=False, alias="repeatMonthly")
 
     @field_validator("kind")
     @classmethod

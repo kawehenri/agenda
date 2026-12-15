@@ -11,6 +11,7 @@ from app.models.appointment import Appointment
 from app.models.kanban import KanbanCard
 from app.models.profile import Profile
 from app.schemas.common import KANBAN_COLUMNS, KanbanIn, KanbanPatch
+from app.services.sync import align_finance_to_appointment
 
 router = APIRouter(prefix="/kanban", tags=["kanban"])
 
@@ -63,15 +64,19 @@ def sync_agenda(db: Session, user_id: uuid.UUID, card: KanbanCard) -> None:
             updated_at=now,
         )
         db.add(linked)
+        db.flush()
         card.appointment_id = linked.id
+        align_finance_to_appointment(db, linked, None)
         return
 
+    previous = linked.status
     linked.title = card.title[:120]
     linked.date = card.due_date
     linked.description = card.description or ""
     linked.status = status
     linked.completed = status == "concluida"
     linked.updated_at = now
+    align_finance_to_appointment(db, linked, previous)
 
 
 def place(db: Session, user_id: uuid.UUID, card: KanbanCard, column: str, position: int | None) -> None:

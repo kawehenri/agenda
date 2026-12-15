@@ -15,6 +15,7 @@ const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" 
  *  onCreate: (data: object) => void,
  *  onSettle: (id: string) => void,
  *  onDelete: (id: string) => void,
+ *  onStop: (id: string) => void,
  * }} ctx
  */
 export function renderFinanceView(root, ctx) {
@@ -25,6 +26,7 @@ export function renderFinanceView(root, ctx) {
     saldoRealizado: 0,
   };
   const rows = ctx.transactions
+    .filter((tx) => String(tx.dueDate || "").startsWith(ctx.financeMonth))
     .map((tx) => {
       const settled = tx.status === "quitado";
       const label = tx.kind === "receita" ? "Receita" : "Despesa";
@@ -41,6 +43,11 @@ export function renderFinanceView(root, ctx) {
             <strong class="${tx.kind === "receita" ? "is-in" : "is-out"}">${tx.kind === "despesa" ? "−" : "+"}${brl.format(tx.amount)}</strong>
             <div class="finance-row__actions">
               <button type="button" class="btn btn--ghost" data-settle="${escapeHtml(tx.id)}">${action}</button>
+              ${
+                tx.recurrenceId
+                  ? `<button type="button" class="btn btn--text" data-stop="${escapeHtml(tx.recurrenceId)}">Encerrar repetição</button>`
+                  : ""
+              }
               <button type="button" class="btn btn--text" data-delete="${escapeHtml(tx.id)}">Excluir</button>
             </div>
           </div>
@@ -114,6 +121,10 @@ export function renderFinanceView(root, ctx) {
           </select>
         </div>
       </div>
+      <div class="field field--check">
+        <input id="fin-repeat" name="repeatMonthly" type="checkbox" />
+        <label for="fin-repeat">Repetir todo mês</label>
+      </div>
       <button type="submit" class="btn btn--primary">Lançar</button>
     </form>
     <ul class="finance-list">
@@ -143,6 +154,7 @@ export function renderFinanceView(root, ctx) {
       paidDate: paid || null,
       category: String(data.get("category") || "Outro"),
       status: String(data.get("status") || "pendente"),
+      repeatMonthly: form.querySelector("#fin-repeat") instanceof HTMLInputElement && form.querySelector("#fin-repeat").checked,
     });
     form.reset();
     const due = /** @type {HTMLInputElement | null} */ (form.querySelector("#fin-due"));
@@ -159,6 +171,12 @@ export function renderFinanceView(root, ctx) {
     btn.addEventListener("click", () => {
       const id = /** @type {HTMLElement} */ (btn).dataset.delete;
       if (id) ctx.onDelete(id);
+    });
+  });
+  root.querySelectorAll("[data-stop]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = /** @type {HTMLElement} */ (btn).dataset.stop;
+      if (id) ctx.onStop(id);
     });
   });
 }

@@ -63,12 +63,9 @@ function setState(partial) {
 
 export async function loadRemote() {
   const month = state.financeMonth;
-  const [events, cards, transactions, summary] = await Promise.all([
-    api("/appointments"),
-    api("/kanban/cards"),
-    api(`/finance/transactions?month=${month}`),
-    api(`/finance/summary?month=${month}`),
-  ]);
+  const [events, cards] = await Promise.all([api("/appointments"), api("/kanban/cards")]);
+  const summary = await api(`/finance/summary?month=${month}`);
+  const transactions = await api("/finance/transactions");
   setState({
     events: /** @type {object[]} */ (events),
     cards: /** @type {object[]} */ (cards),
@@ -90,10 +87,8 @@ async function reloadCards() {
 
 async function reloadFinance() {
   const month = state.financeMonth;
-  const [transactions, summary] = await Promise.all([
-    api(`/finance/transactions?month=${month}`),
-    api(`/finance/summary?month=${month}`),
-  ]);
+  const summary = await api(`/finance/summary?month=${month}`);
+  const transactions = await api("/finance/transactions");
   setState({
     transactions: /** @type {object[]} */ (transactions),
     summary,
@@ -140,6 +135,7 @@ export async function setFinanceMonth(month) {
 export async function createEvent(data) {
   const event = await api("/appointments", { method: "POST", body: data });
   await reloadEvents();
+  await reloadFinance();
   return event;
 }
 
@@ -147,6 +143,7 @@ export async function createEvent(data) {
 export async function updateEvent(id, patch) {
   const event = await api(`/appointments/${id}`, { method: "PATCH", body: patch });
   await reloadEvents();
+  await reloadFinance();
   return event;
 }
 
@@ -155,6 +152,7 @@ export async function deleteEvent(id) {
   await api(`/appointments/${id}`, { method: "DELETE" });
   await reloadEvents();
   await reloadCards();
+  await reloadFinance();
 }
 
 /** @param {string} id */
@@ -164,6 +162,7 @@ export async function toggleComplete(id) {
   const status = event.status === "concluida" ? "pendente" : "concluida";
   await api(`/appointments/${id}`, { method: "PATCH", body: { status } });
   await reloadEvents();
+  await reloadFinance();
 }
 
 /** @param {object} data */
@@ -179,6 +178,7 @@ export async function updateCard(id, patch) {
   const card = await api(`/kanban/cards/${id}`, { method: "PATCH", body: patch });
   await reloadCards();
   await reloadEvents();
+  await reloadFinance();
   return card;
 }
 
@@ -187,6 +187,7 @@ export async function deleteCard(id) {
   await api(`/kanban/cards/${id}`, { method: "DELETE" });
   await reloadCards();
   await reloadEvents();
+  await reloadFinance();
 }
 
 /** @param {object} data */
@@ -200,6 +201,7 @@ export async function createTransaction(data) {
 export async function updateTransaction(id, patch) {
   const row = await api(`/finance/transactions/${id}`, { method: "PATCH", body: patch });
   await reloadFinance();
+  await reloadEvents();
   return row;
 }
 
@@ -207,12 +209,19 @@ export async function updateTransaction(id, patch) {
 export async function settleTransaction(id) {
   const row = await api(`/finance/transactions/${id}/settle`, { method: "POST" });
   await reloadFinance();
+  await reloadEvents();
   return row;
 }
 
 /** @param {string} id */
 export async function deleteTransaction(id) {
   await api(`/finance/transactions/${id}`, { method: "DELETE" });
+  await reloadFinance();
+}
+
+/** @param {string} id */
+export async function stopRecurrence(id) {
+  await api(`/finance/recurrences/${id}/stop`, { method: "POST" });
   await reloadFinance();
 }
 
