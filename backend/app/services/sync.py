@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,27 @@ from app.models.finance import FinancialRecurrence, FinancialTransaction
 from app.schemas.common import AppointmentFinanceIn
 
 TZ = ZoneInfo("America/Sao_Paulo")
+
+# A API no Oregon fala com o banco em São Paulo. Cada consulta custa uma ida.
+# Estes mapas evitam repetir, no mesmo processo, trabalho que já foi feito hoje.
+_appt_gen: dict[uuid.UUID, int] = {}
+_appt_ready: dict[uuid.UUID, tuple[int, date]] = {}
+_finance_gen: dict[uuid.UUID, int] = {}
+_finance_ready: dict[tuple[uuid.UUID, str], int] = {}
+_overdue_day: dict[uuid.UUID, date] = {}
+
+
+def invalidate_appointments(user_id: uuid.UUID) -> None:
+    _appt_gen[user_id] = _appt_gen.get(user_id, 0) + 1
+
+
+def invalidate_finance(user_id: uuid.UUID) -> None:
+    _finance_gen[user_id] = _finance_gen.get(user_id, 0) + 1
+
+
+def commit_changes(db: Session, changed: bool) -> None:
+    if changed:
+        db.commit()
 
 
 def today_local() -> date:
@@ -63,18 +84,35 @@ def linked_tx(db: Session, user_id: uuid.UUID, appointment_id: uuid.UUID) -> Fin
     )
 
 
-def refresh_overdue(db: Session, user_id: uuid.UUID) -> None:
+def touch_overdue(appointment: Appointment) -> None:
     today = today_local()
+    if appointment.status in ("pendente", "em_andamento") and appointment.date < today:
+        appointment.status = "em_atraso"
+        appointment.completed = False
+        appointment.updated_at = now_utc()
+    elif appointment.status == "em_atraso" and appointment.date >= today:
+        appointment.status = "pendente"
+        appointment.updated_at = now_utc()
+
+
+def refresh_overdue(db: Session, user_id: uuid.UUID) -> bool:
+    today = today_local()
+    if _overdue_day.get(user_id) == today:
+        return False
     now = now_utc()
-    rows = db.scalars(select(Appointment).where(Appointment.user_id == user_id)).all()
-    for row in rows:
-        if row.status in ("pendente", "em_andamento") and row.date < today:
-            row.status = "em_atraso"
-            row.completed = False
-            row.updated_at = now
-        elif row.status == "em_atraso" and row.date >= today:
-            row.status = "pendente"
-            row.updated_at = now
+    late = and_(Appointment.status.in_(("pendente", "em_andamento")), Appointment.date < today)
+    reopen = and_(Appointment.status == "em_atraso", Appointment.date >= today)
+    result = db.execute(
+        update(Appointment)
+        .where(Appointment.user_id == user_id, or_(late, reopen))
+        .values(
+            status=case((late, "em_atraso"), else_="pendente"),
+            completed=case((late, False), else_=Appointment.completed),
+            updated_at=now,
+        )
+    )
+    _overdue_day[user_id] = today
+    return result.rowcount > 0
 
 
 def mark_appointment(appointment: Appointment, status: str) -> None:
@@ -99,8 +137,16 @@ def reopen_tx(tx: FinancialTransaction) -> None:
     tx.updated_at = now_utc()
 
 
-def align_finance_to_appointment(db: Session, appointment: Appointment, previous_status: str | None) -> None:
-    tx = linked_tx(db, appointment.user_id, appointment.id)
+def align_finance_to_appointment(
+    db: Session,
+    appointment: Appointment,
+    previous_status: str | None,
+    tx: FinancialTransaction | None = None,
+    *,
+    resolved: bool = False,
+) -> None:
+    if not resolved:
+        tx = linked_tx(db, appointment.user_id, appointment.id)
     if tx is None:
         return
     tx.description = appointment.title[:200]
@@ -117,15 +163,15 @@ def apply_finance_payload(
     appointment: Appointment,
     payload: AppointmentFinanceIn | None,
     clear: bool,
-) -> None:
+) -> FinancialTransaction | None:
     tx = linked_tx(db, appointment.user_id, appointment.id)
     if clear:
         if tx is not None:
             db.delete(tx)
             db.flush()
-        return
+        return None
     if payload is None:
-        return
+        return tx
     now = now_utc()
     paid = today_local() if payload.status == "quitado" else None
     category = (payload.category or "Outro").strip()[:40] or "Outro"
@@ -146,7 +192,7 @@ def apply_finance_payload(
         )
         db.add(tx)
         db.flush()
-        return
+        return tx
     tx.kind = payload.kind
     tx.description = appointment.title[:200]
     tx.amount = payload.amount
@@ -156,6 +202,7 @@ def apply_finance_payload(
     tx.paid_date = paid
     tx.updated_at = now
     db.flush()
+    return tx
 
 
 def on_finance_status(db: Session, tx: FinancialTransaction) -> None:
@@ -169,6 +216,7 @@ def on_finance_status(db: Session, tx: FinancialTransaction) -> None:
             mark_appointment(appointment, "concluida")
     elif appointment.status == "concluida":
         mark_appointment(appointment, "pendente")
+        touch_overdue(appointment)
 
 
 def month_bounds(day: date) -> tuple[date, date]:
@@ -182,24 +230,37 @@ def clamped_day(year: int, month: int, day: int) -> date:
     return date(year, month, min(day, last))
 
 
-def materialize_month(db: Session, user_id: uuid.UUID, start: date, end: date) -> None:
+def materialize_month(db: Session, user_id: uuid.UUID, start: date, end: date) -> bool:
+    generation = _finance_gen.get(user_id, 0)
+    key = (user_id, start.isoformat())
+    if _finance_ready.get(key) == generation:
+        return False
     rules = db.scalars(
         select(FinancialRecurrence).where(
             FinancialRecurrence.user_id == user_id,
             FinancialRecurrence.active.is_(True),
         )
     ).all()
+    if not rules:
+        if _finance_gen.get(user_id, 0) == generation:
+            _finance_ready[key] = generation
+        return False
+    existing = {
+        (recurrence_id, due_date)
+        for recurrence_id, due_date in db.execute(
+            select(FinancialTransaction.recurrence_id, FinancialTransaction.due_date).where(
+                FinancialTransaction.user_id == user_id,
+                FinancialTransaction.recurrence_id.is_not(None),
+                FinancialTransaction.due_date >= start,
+                FinancialTransaction.due_date < end,
+            )
+        ).all()
+    }
     now = now_utc()
+    inserted = False
     for rule in rules:
         for due in dues_in_month(rule, start, end):
-            exists = db.scalar(
-                select(FinancialTransaction.id).where(
-                    FinancialTransaction.user_id == user_id,
-                    FinancialTransaction.recurrence_id == rule.id,
-                    FinancialTransaction.due_date == due,
-                )
-            )
-            if exists:
+            if (rule.id, due) in existing:
                 continue
             tx = FinancialTransaction(
                 id=uuid.uuid4(),
@@ -219,8 +280,13 @@ def materialize_month(db: Session, user_id: uuid.UUID, start: date, end: date) -
                 with db.begin_nested():
                     db.add(tx)
                     db.flush()
+                inserted = True
+                existing.add((rule.id, due))
             except IntegrityError:
                 continue
+    if _finance_gen.get(user_id, 0) == generation:
+        _finance_ready[key] = generation
+    return inserted
 
 
 def dues_in_month(rule: FinancialRecurrence, start: date, end: date) -> list[date]:
@@ -259,50 +325,74 @@ def advance(day: date, interval: str) -> date:
     return clamped_day(year, month, day.day)
 
 
-def materialize_appointments(db: Session, user_id: uuid.UUID, until: date) -> None:
+def materialize_appointments(db: Session, user_id: uuid.UUID, until: date) -> bool:
+    generation = _appt_gen.get(user_id, 0)
+    ready = _appt_ready.get(user_id)
+    if ready is not None and ready[0] == generation and ready[1] >= until:
+        return False
     rules = db.scalars(
         select(AppointmentRecurrence).where(
             AppointmentRecurrence.user_id == user_id,
             AppointmentRecurrence.active.is_(True),
         )
     ).all()
+    if not rules:
+        if _appt_gen.get(user_id, 0) == generation:
+            _appt_ready[user_id] = (generation, until)
+        return False
+    latest = {
+        recurrence_id: covered
+        for recurrence_id, covered in db.execute(
+            select(Appointment.recurrence_id, func.max(Appointment.date)).where(
+                Appointment.user_id == user_id,
+                Appointment.recurrence_id.is_not(None),
+            )
+            .group_by(Appointment.recurrence_id)
+        ).all()
+        if recurrence_id is not None and covered is not None
+    }
+    today = today_local()
     now = now_utc()
+    inserted = False
+    caught_up = True
     for rule in rules:
-        day = rule.anchor_date
+        covered = latest.get(rule.id)
+        if covered is not None and covered >= until:
+            continue
+        day = rule.anchor_date if covered is None else advance(covered, rule.interval)
         guard = 0
         while day <= until and guard < 400:
             guard += 1
-            exists = db.scalar(
-                select(Appointment.id).where(
-                    Appointment.user_id == user_id,
-                    Appointment.recurrence_id == rule.id,
-                    Appointment.date == day,
-                )
+            status = "em_atraso" if day < today else "pendente"
+            row = Appointment(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                title=rule.title[:120],
+                date=day,
+                start_time=rule.start_time,
+                end_time=rule.end_time,
+                description=rule.description or "",
+                category=rule.category or "Pessoal",
+                status=status,
+                completed=False,
+                checklist=blank_checklist(rule.checklist),
+                recurrence_id=rule.id,
+                created_at=now,
+                updated_at=now,
             )
-            if exists is None:
-                row = Appointment(
-                    id=uuid.uuid4(),
-                    user_id=user_id,
-                    title=rule.title[:120],
-                    date=day,
-                    start_time=rule.start_time,
-                    end_time=rule.end_time,
-                    description=rule.description or "",
-                    category=rule.category or "Pessoal",
-                    status="pendente",
-                    completed=False,
-                    checklist=blank_checklist(rule.checklist),
-                    recurrence_id=rule.id,
-                    created_at=now,
-                    updated_at=now,
-                )
-                try:
-                    with db.begin_nested():
-                        db.add(row)
-                        db.flush()
-                except IntegrityError:
-                    pass
+            try:
+                with db.begin_nested():
+                    db.add(row)
+                    db.flush()
+                inserted = True
+            except IntegrityError:
+                pass
             day = advance(day, rule.interval)
+        if day <= until:
+            caught_up = False
+    if caught_up and _appt_gen.get(user_id, 0) == generation:
+        _appt_ready[user_id] = (generation, until)
+    return inserted
 
 
 def attach_appointment_rule(db: Session, row: Appointment, interval: str) -> None:
@@ -327,6 +417,7 @@ def attach_appointment_rule(db: Session, row: Appointment, interval: str) -> Non
     db.add(rule)
     db.flush()
     row.recurrence_id = rule.id
+    invalidate_appointments(row.user_id)
 
 
 def stop_appointment_rule(db: Session, row: Appointment) -> None:

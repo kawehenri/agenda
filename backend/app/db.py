@@ -40,10 +40,20 @@ def get_engine() -> Engine | None:
         return None
     connect_args: dict = {}
     # Pooler do Supabase (porta 6543) não aceita prepared statements.
+    # pool_pre_ping faria um SELECT 1 extra em toda requisição, ida Oregon–São Paulo,
+    # e no modo transação esse teste nem garante a conexão seguinte.
     if ":6543" in url:
         connect_args["prepare_threshold"] = None
-    _engine = create_engine(url, pool_pre_ping=True, connect_args=connect_args)
-    _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False)
+    _engine = create_engine(
+        url,
+        pool_pre_ping=False,
+        pool_size=2,
+        max_overflow=3,
+        pool_timeout=20,
+        pool_recycle=180,
+        connect_args=connect_args,
+    )
+    _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
     return _engine
 
 

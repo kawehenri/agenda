@@ -1,10 +1,10 @@
 from fastapi import APIRouter
 
-from app.db import database_status
-
 router = APIRouter(tags=["health"])
 
 
 @router.get("/health")
 def health():
-    return {"status": "ok", "database": database_status()}
+    # Só diz se o processo está de pé. Não abre o banco: acordar a API não pode
+    # esperar uma ida até São Paulo.
+    return {"status": "ok"}

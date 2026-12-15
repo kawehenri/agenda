@@ -3,12 +3,13 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
 from app.db import get_db
 from app.models.appointment import Appointment, AppointmentRecurrence
+from app.models.finance import FinancialTransaction
 from app.models.profile import Profile
 from app.schemas.common import CATEGORIES, STATUSES, AppointmentIn, AppointmentPatch, clean_checklist
 from app.services.sync import (
@@ -16,10 +17,13 @@ from app.services.sync import (
     apply_finance_payload,
     attach_appointment_rule,
     briefs_for,
+    commit_changes,
+    finance_brief,
     materialize_appointments,
     refresh_overdue,
     stop_appointment_rule,
     today_local,
+    touch_overdue,
 )
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
@@ -62,13 +66,14 @@ def apply_fields(row: Appointment, data: AppointmentIn) -> None:
     row.updated_at = datetime.now(timezone.utc)
 
 
-def finish_save(db: Session, user_id: uuid.UUID, row: Appointment, previous: str | None, body: AppointmentIn | AppointmentPatch) -> None:
+def finish_save(db: Session, _user_id: uuid.UUID, row: Appointment, previous: str | None, body: AppointmentIn | AppointmentPatch) -> dict | None:
     if body.finance is not None and body.finance.status == "quitado" and row.status != "cancelada":
         row.status = "concluida"
         row.completed = True
-    apply_finance_payload(db, row, body.finance, body.clear_finance)
-    align_finance_to_appointment(db, row, previous)
-    refresh_overdue(db, user_id)
+    tx = apply_finance_payload(db, row, body.finance, body.clear_finance)
+    align_finance_to_appointment(db, row, previous, tx, resolved=True)
+    touch_overdue(row)
+    return finance_brief(tx) if tx is not None else None
 
 
 def get_owned(db: Session, user_id: uuid.UUID, event_id: uuid.UUID) -> Appointment:
@@ -90,13 +95,22 @@ def list_appointments(
             horizon = max(horizon, date.fromisoformat(until))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Data inválida.") from exc
-    materialize_appointments(db, user.id, horizon)
-    refresh_overdue(db, user.id)
-    db.commit()
-    rows = db.scalars(
-        select(Appointment).where(Appointment.user_id == user.id).order_by(Appointment.date, Appointment.start_time)
+    changed = materialize_appointments(db, user.id, horizon)
+    changed = refresh_overdue(db, user.id) or changed
+    commit_changes(db, changed)
+    pairs = db.execute(
+        select(Appointment, FinancialTransaction)
+        .outerjoin(
+            FinancialTransaction,
+            and_(
+                FinancialTransaction.appointment_id == Appointment.id,
+                FinancialTransaction.user_id == user.id,
+            ),
+        )
+        .where(Appointment.user_id == user.id)
+        .order_by(Appointment.date, Appointment.start_time)
     ).all()
-    return with_finance(db, user.id, list(rows))
+    return [to_out(row, finance_brief(tx) if tx is not None else None) for row, tx in pairs]
 
 
 @router.post("", status_code=201)
@@ -109,10 +123,9 @@ def create_appointment(body: AppointmentIn, user: Profile = Depends(get_current_
     row.checklist = clean_checklist(body.checklist)
     if body.repeat != "none":
         attach_appointment_rule(db, row, body.repeat)
-    finish_save(db, user.id, row, None, body)
+    brief = finish_save(db, user.id, row, None, body)
     db.commit()
-    db.refresh(row)
-    return with_finance(db, user.id, [row])[0]
+    return to_out(row, brief)
 
 
 @router.patch("/{event_id}")
@@ -151,10 +164,9 @@ def update_appointment(
     if payload is current:
         current.finance = None
         current.clear_finance = False
-    finish_save(db, user.id, row, previous, payload if payload is body else current)
+    brief = finish_save(db, user.id, row, previous, payload if payload is body else current)
     db.commit()
-    db.refresh(row)
-    return with_finance(db, user.id, [row])[0]
+    return to_out(row, brief)
 
 
 @router.delete("/{event_id}", status_code=204)

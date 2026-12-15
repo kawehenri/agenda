@@ -11,7 +11,7 @@ from app.models.appointment import Appointment
 from app.models.kanban import KanbanCard
 from app.models.profile import Profile
 from app.schemas.common import KANBAN_COLUMNS, KanbanIn, KanbanPatch, clean_checklist
-from app.services.sync import align_finance_to_appointment
+from app.services.sync import align_finance_to_appointment, touch_overdue
 
 router = APIRouter(prefix="/kanban", tags=["kanban"])
 
@@ -68,6 +68,7 @@ def sync_agenda(db: Session, user_id: uuid.UUID, card: KanbanCard) -> None:
         db.flush()
         card.appointment_id = linked.id
         align_finance_to_appointment(db, linked, None)
+        touch_overdue(linked)
         return
 
     previous = linked.status
@@ -78,6 +79,7 @@ def sync_agenda(db: Session, user_id: uuid.UUID, card: KanbanCard) -> None:
     linked.completed = status == "concluida"
     linked.updated_at = now
     align_finance_to_appointment(db, linked, previous)
+    touch_overdue(linked)
 
 
 def place(db: Session, user_id: uuid.UUID, card: KanbanCard, column: str, position: int | None) -> None:

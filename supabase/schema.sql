@@ -28,6 +28,9 @@ create table if not exists public.appointments (
 create index if not exists appointments_user_date_idx
   on public.appointments (user_id, date);
 
+create index if not exists appointments_user_status_date_idx
+  on public.appointments (user_id, status, date);
+
 create table if not exists public.appointment_recurrences (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles (id) on delete cascade,

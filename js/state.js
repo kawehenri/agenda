@@ -1,5 +1,5 @@
 import { api } from "./api/client.js";
-import { todayISO } from "./dateUtils.js";
+import { addDaysISO, todayISO } from "./dateUtils.js";
 
 /** @typedef {'today'|'calendar'|'list'|'kanban'|'finance'} ViewName */
 
@@ -70,8 +70,21 @@ function setSynced(partial) {
   setState({ ...partial, lastSyncedAt: new Date().toISOString() });
 }
 
-function listUntil() {
-  const month = (state.calendarMonth || todayISO()).slice(0, 7);
+const sessionCache = {
+  eventsCoveredUntil: "",
+  cards: false,
+  /** @type {Set<string>} */
+  financeMonths: new Set(),
+};
+
+function clearSessionCache() {
+  sessionCache.eventsCoveredUntil = "";
+  sessionCache.cards = false;
+  sessionCache.financeMonths = new Set();
+}
+
+function monthEnd(monthOrDate) {
+  const month = (monthOrDate || todayISO()).slice(0, 7);
   const [year, mon] = month.split("-").map(Number);
   const last = new Date(year, mon, 0);
   const m = String(last.getMonth() + 1).padStart(2, "0");
@@ -79,44 +92,170 @@ function listUntil() {
   return `${last.getFullYear()}-${m}-${d}`;
 }
 
+function desiredUntil() {
+  const end = monthEnd(state.calendarMonth);
+  const horizon = addDaysISO(todayISO(), 183);
+  return end > horizon ? end : horizon;
+}
+
+/** @param {string} have @param {string} need */
+function covers(have, need) {
+  return Boolean(have) && have >= need;
+}
+
+/** @param {object[]} transactions @param {string} month */
+function summarize(transactions, month) {
+  let receber = 0;
+  let pagar = 0;
+  let receitas = 0;
+  let despesas = 0;
+  let receitasOk = 0;
+  let despesasOk = 0;
+  for (const row of transactions) {
+    if (!String(row.dueDate || "").startsWith(month)) continue;
+    const amount = Number(row.amount) || 0;
+    if (row.kind === "receita") {
+      receitas += amount;
+      if (row.status === "pendente") receber += amount;
+      else receitasOk += amount;
+    } else {
+      despesas += amount;
+      if (row.status === "pendente") pagar += amount;
+      else despesasOk += amount;
+    }
+  }
+  const round = (value) => Math.round(value * 100) / 100;
+  return {
+    month,
+    totalReceber: round(receber),
+    totalPagar: round(pagar),
+    saldoPrevisto: round(receitas - despesas),
+    saldoRealizado: round(receitasOk - despesasOk),
+  };
+}
+
+/** @param {object[]} events */
+function withOverdue(events) {
+  const today = todayISO();
+  return events.map((event) => {
+    if ((event.status === "pendente" || event.status === "em_andamento") && event.date < today) {
+      return { ...event, status: "em_atraso", completed: false };
+    }
+    if (event.status === "em_atraso" && event.date >= today) {
+      return { ...event, status: "pendente", completed: false };
+    }
+    return event;
+  });
+}
+
+/**
+ * @param {object} event
+ * @param {object | null | undefined} previous
+ */
+function transactionFromEvent(event, previous) {
+  const brief = event.finance;
+  return {
+    id: brief.id,
+    kind: brief.kind,
+    description: previous?.description || event.title || "",
+    amount: brief.amount,
+    dueDate: brief.dueDate,
+    paidDate: brief.paidDate ?? null,
+    category: brief.category,
+    status: brief.status,
+    appointmentId: event.id,
+    recurrenceId: brief.recurrenceId ?? null,
+    createdAt: previous?.createdAt ?? null,
+    updatedAt: previous?.updatedAt ?? null,
+  };
+}
+
+/** @param {object[]} events @param {object[]} transactions */
+function syncAllEvents(events, transactions) {
+  const eventById = new Map(events.map((event) => [event.id, event]));
+  /** @type {Set<string>} */
+  const used = new Set();
+  /** @type {object[]} */
+  const next = [];
+  for (const tx of transactions) {
+    if (!tx.appointmentId) {
+      next.push(tx);
+      used.add(tx.id);
+      continue;
+    }
+    const event = eventById.get(tx.appointmentId);
+    if (!event) {
+      next.push({ ...tx, appointmentId: null });
+      used.add(tx.id);
+      continue;
+    }
+    if (!event.finance) continue;
+    next.push(transactionFromEvent(event, tx));
+    used.add(event.finance.id);
+  }
+  for (const event of events) {
+    if (event.finance && !used.has(event.finance.id)) next.push(transactionFromEvent(event, null));
+  }
+  return next;
+}
+
+/** @param {object | null | undefined} event */
+function placeSavedEvent(event) {
+  if (!event || !event.id) return;
+  const events = withOverdue([...state.events.filter((item) => item.id !== event.id), event]);
+  const transactions = syncAllEvents(events, state.transactions);
+  setSynced({
+    events,
+    transactions,
+    summary: summarize(transactions, state.financeMonth),
+  });
+}
+
+/** @param {object | null | undefined} data */
+function repeatNeedsRead(data) {
+  const repeat = data && data.repeat;
+  return repeat === "weekly" || repeat === "biweekly" || repeat === "monthly" || Boolean(data && data.clearRepeat);
+}
+
 export async function loadRemote() {
+  const until = desiredUntil();
   const month = state.financeMonth;
-  let events = state.events;
-  let cards = state.cards;
-  let summary = state.summary;
-  let transactions = state.transactions;
+  const [eventsResult, cardsResult, txResult] = await Promise.allSettled([
+    api(`/appointments?until=${until}`),
+    api("/kanban/cards"),
+    api("/finance/transactions"),
+  ]);
+  /** @type {Partial<AppState>} */
+  const partial = { ready: true };
   /** @type {unknown} */
   let firstError = null;
-
-  try {
-    const loaded = await Promise.all([api(`/appointments?until=${listUntil()}`), api("/kanban/cards")]);
-    events = /** @type {object[]} */ (loaded[0]);
-    cards = /** @type {object[]} */ (loaded[1]);
-  } catch (err) {
-    firstError = err;
+  if (eventsResult.status === "fulfilled") {
+    partial.events = withOverdue(/** @type {object[]} */ (eventsResult.value));
+    sessionCache.eventsCoveredUntil = until;
+  } else {
+    firstError = eventsResult.reason;
   }
-
-  try {
-    summary = await api(`/finance/summary?month=${month}`);
-    transactions = await api("/finance/transactions");
-  } catch (err) {
-    if (!firstError) firstError = err;
+  if (cardsResult.status === "fulfilled") {
+    partial.cards = /** @type {object[]} */ (cardsResult.value);
+    sessionCache.cards = true;
+  } else if (!firstError) {
+    firstError = cardsResult.reason;
   }
-
-  setSynced({
-    events: /** @type {object[]} */ (events),
-    cards: /** @type {object[]} */ (cards),
-    transactions: /** @type {object[]} */ (transactions),
-    summary,
-    ready: true,
-  });
+  if (txResult.status === "fulfilled") {
+    const transactions = /** @type {object[]} */ (txResult.value);
+    partial.transactions = transactions;
+    partial.summary = summarize(transactions, month);
+    sessionCache.financeMonths.add(month);
+  } else if (!firstError) {
+    firstError = txResult.reason;
+  }
+  setSynced(partial);
   if (firstError) throw firstError;
 }
 
 /** @param {object | null | undefined} event */
 function keepEvent(event) {
-  if (!event || !event.id) return;
-  setState({ events: [...state.events.filter((item) => item.id !== event.id), event] });
+  placeSavedEvent(event);
 }
 
 /** @param {unknown} err */
@@ -126,22 +265,38 @@ function asSavedFailure(err) {
 }
 
 async function reloadEvents() {
-  const events = /** @type {object[]} */ (await api(`/appointments?until=${listUntil()}`));
-  setSynced({ events });
+  const until = desiredUntil();
+  const events = withOverdue(/** @type {object[]} */ (await api(`/appointments?until=${until}`)));
+  sessionCache.eventsCoveredUntil = until;
+  const transactions = syncAllEvents(events, state.transactions);
+  setSynced({
+    events,
+    transactions,
+    summary: summarize(transactions, state.financeMonth),
+  });
 }
 
 async function reloadCards() {
   const cards = /** @type {object[]} */ (await api("/kanban/cards"));
+  sessionCache.cards = true;
   setSynced({ cards });
 }
 
-async function reloadFinance() {
-  const month = state.financeMonth;
-  const summary = await api(`/finance/summary?month=${month}`);
-  const transactions = await api("/finance/transactions");
+async function reloadFinanceMonth(month) {
+  const rows = /** @type {object[]} */ (await api(`/finance/transactions?month=${month}`));
+  const rest = state.transactions.filter((tx) => !String(tx.dueDate || "").startsWith(month));
+  const transactions = [...rest, ...rows];
+  sessionCache.financeMonths.add(month);
   setSynced({
-    transactions: /** @type {object[]} */ (transactions),
-    summary,
+    transactions,
+    summary: summarize(transactions, state.financeMonth),
+  });
+}
+
+function publishTransactions(transactions) {
+  setSynced({
+    transactions,
+    summary: summarize(transactions, state.financeMonth),
   });
 }
 
@@ -153,6 +308,19 @@ export function setUserEmail(email) {
 /** @param {ViewName} view */
 export function setView(view) {
   setState({ view });
+  if (!state.ready) return;
+  if (view === "kanban" && !sessionCache.cards) {
+    void reloadCards();
+    return;
+  }
+  if (view === "finance" && !sessionCache.financeMonths.has(state.financeMonth)) {
+    void reloadFinanceMonth(state.financeMonth);
+    return;
+  }
+  const agenda = view === "today" || view === "calendar" || view === "list";
+  if (agenda && !covers(sessionCache.eventsCoveredUntil, desiredUntil())) {
+    void reloadEvents();
+  }
 }
 
 /** @param {string} dateISO */
@@ -168,6 +336,7 @@ export function goToToday() {
 /** @param {string} monthISO */
 export async function setCalendarMonth(monthISO) {
   setState({ calendarMonth: monthISO });
+  if (covers(sessionCache.eventsCoveredUntil, desiredUntil())) return;
   await reloadEvents();
 }
 
@@ -183,42 +352,53 @@ export function setFilter(key, value) {
 
 /** @param {string} month */
 export async function setFinanceMonth(month) {
-  setState({ financeMonth: month });
-  await reloadFinance();
+  setState({ financeMonth: month, summary: summarize(state.transactions, month) });
+  if (sessionCache.financeMonths.has(month)) return;
+  await reloadFinanceMonth(month);
 }
 
 /** @param {object} data */
 export async function createEvent(data) {
   const event = await api("/appointments", { method: "POST", body: data });
-  try {
-    await reloadEvents();
-    await reloadFinance();
-  } catch (err) {
-    keepEvent(event);
-    throw asSavedFailure(err);
+  if (repeatNeedsRead(data)) {
+    try {
+      await reloadEvents();
+    } catch (err) {
+      keepEvent(event);
+      throw asSavedFailure(err);
+    }
   }
+  placeSavedEvent(event);
   return event;
 }
 
 /** @param {string} id @param {object} patch */
 export async function updateEvent(id, patch) {
   const event = await api(`/appointments/${id}`, { method: "PATCH", body: patch });
-  try {
-    await reloadEvents();
-    await reloadFinance();
-  } catch (err) {
-    keepEvent(event);
-    throw asSavedFailure(err);
+  if (repeatNeedsRead(patch)) {
+    try {
+      await reloadEvents();
+    } catch (err) {
+      keepEvent(event);
+      throw asSavedFailure(err);
+    }
   }
+  placeSavedEvent(event);
   return event;
 }
 
 /** @param {string} id */
 export async function deleteEvent(id) {
   await api(`/appointments/${id}`, { method: "DELETE" });
-  await reloadEvents();
-  await reloadCards();
-  await reloadFinance();
+  const transactions = state.transactions.map((tx) =>
+    tx.appointmentId === id ? { ...tx, appointmentId: null } : tx
+  );
+  setSynced({
+    events: state.events.filter((event) => event.id !== id),
+    cards: state.cards.map((card) => (card.appointmentId === id ? { ...card, appointmentId: null } : card)),
+    transactions,
+    summary: summarize(transactions, state.financeMonth),
+  });
 }
 
 /** @param {string} id */
@@ -226,22 +406,28 @@ export async function toggleComplete(id) {
   const event = state.events.find((item) => item.id === id);
   if (!event) throw new Error("Compromisso não encontrado.");
   const status = event.status === "concluida" ? "pendente" : "concluida";
-  await api(`/appointments/${id}`, { method: "PATCH", body: { status } });
-  await reloadEvents();
-  await reloadFinance();
+  const saved = await api(`/appointments/${id}`, { method: "PATCH", body: { status } });
+  placeSavedEvent(saved);
+  return saved;
+}
+
+/** @param {object} card */
+function placeCard(card) {
+  if (!card || !card.id) return;
+  setState({ cards: [...state.cards.filter((item) => item.id !== card.id), card] });
+  sessionCache.cards = true;
 }
 
 /** @param {object} data */
 export async function createCard(data) {
   const card = await api("/kanban/cards", { method: "POST", body: data });
-  try {
-    await reloadCards();
-    if (data.dueDate) await reloadEvents();
-  } catch (err) {
-    if (card && card.id) {
-      setState({ cards: [...state.cards.filter((item) => item.id !== card.id), card] });
+  placeCard(card);
+  if (data.dueDate) {
+    try {
+      await reloadEvents();
+    } catch (err) {
+      throw asSavedFailure(err);
     }
-    throw asSavedFailure(err);
   }
   return card;
 }
@@ -249,30 +435,91 @@ export async function createCard(data) {
 /** @param {string} id @param {object} patch */
 export async function updateCard(id, patch) {
   const card = await api(`/kanban/cards/${id}`, { method: "PATCH", body: patch });
-  await reloadCards();
-  await reloadEvents();
-  await reloadFinance();
+  placeCard(card);
+  const touchesAgenda = ["column", "position", "dueDate", "clearDueDate", "title", "description"].some(
+    (key) => Object.prototype.hasOwnProperty.call(patch, key)
+  );
+  if (touchesAgenda && (card.appointmentId || card.dueDate || patch.dueDate || patch.clearDueDate)) {
+    await reloadEvents();
+  }
   return card;
 }
 
 /** @param {string} id */
 export async function deleteCard(id) {
+  const card = state.cards.find((item) => item.id === id);
   await api(`/kanban/cards/${id}`, { method: "DELETE" });
-  await reloadCards();
-  await reloadEvents();
-  await reloadFinance();
+  let events = state.events;
+  let transactions = state.transactions;
+  if (card?.appointmentId) {
+    const appointmentId = card.appointmentId;
+    events = events.filter((event) => event.id !== appointmentId);
+    transactions = transactions.map((tx) =>
+      tx.appointmentId === appointmentId ? { ...tx, appointmentId: null } : tx
+    );
+  }
+  setSynced({
+    cards: state.cards.filter((item) => item.id !== id),
+    events,
+    transactions,
+    summary: summarize(transactions, state.financeMonth),
+  });
+}
+
+/** @param {object} row */
+function placeTransaction(row) {
+  const transactions = [...state.transactions.filter((item) => item.id !== row.id), row];
+  publishTransactions(transactions);
+  return transactions;
+}
+
+/** @param {object} row */
+function applySettledRow(row) {
+  const transactions = state.transactions.map((tx) => (tx.id === row.id ? row : tx));
+  let events = state.events;
+  if (row.appointmentId) {
+    events = events.map((event) => {
+      if (event.id !== row.appointmentId) return event;
+      const finance = {
+        ...(event.finance || {}),
+        id: row.id,
+        kind: row.kind,
+        amount: row.amount,
+        category: row.category,
+        status: row.status,
+        dueDate: row.dueDate,
+        paidDate: row.paidDate,
+        recurrenceId: row.recurrenceId,
+      };
+      if (row.status === "quitado" && event.status !== "cancelada") {
+        return { ...event, status: "concluida", completed: true, finance };
+      }
+      if (row.status !== "quitado" && event.status === "concluida") {
+        return { ...event, status: "pendente", completed: false, finance };
+      }
+      return { ...event, finance };
+    });
+    events = withOverdue(events);
+  }
+  setSynced({
+    events,
+    transactions,
+    summary: summarize(transactions, state.financeMonth),
+  });
 }
 
 /** @param {object} data */
 export async function createTransaction(data) {
   const row = await api("/finance/transactions", { method: "POST", body: data });
-  try {
-    await reloadFinance();
-  } catch (err) {
-    if (row && row.id) {
-      setState({ transactions: [...state.transactions.filter((item) => item.id !== row.id), row] });
+  placeTransaction(row);
+  if (repeatNeedsRead(data)) {
+    const month = String(row.dueDate || state.financeMonth).slice(0, 7);
+    sessionCache.financeMonths.delete(month);
+    try {
+      await reloadFinanceMonth(month);
+    } catch (err) {
+      throw asSavedFailure(err);
     }
-    throw asSavedFailure(err);
   }
   return row;
 }
@@ -280,35 +527,38 @@ export async function createTransaction(data) {
 /** @param {string} id @param {object} patch */
 export async function updateTransaction(id, patch) {
   const row = await api(`/finance/transactions/${id}`, { method: "PATCH", body: patch });
-  await reloadFinance();
-  await reloadEvents();
+  applySettledRow(row);
   return row;
 }
 
 /** @param {string} id */
 export async function settleTransaction(id) {
   const row = await api(`/finance/transactions/${id}/settle`, { method: "POST" });
-  await reloadFinance();
-  await reloadEvents();
+  applySettledRow(row);
   return row;
 }
 
 /** @param {string} id */
 export async function deleteTransaction(id) {
+  const current = state.transactions.find((tx) => tx.id === id);
   await api(`/finance/transactions/${id}`, { method: "DELETE" });
-  await reloadFinance();
+  const transactions = state.transactions.filter((tx) => tx.id !== id);
+  publishTransactions(transactions);
+  if (current?.recurrenceId) {
+    const month = String(current.dueDate || state.financeMonth).slice(0, 7);
+    sessionCache.financeMonths.delete(month);
+    await reloadFinanceMonth(month);
+  }
 }
 
 /** @param {string} id */
 export async function stopRecurrence(id) {
   await api(`/finance/recurrences/${id}/stop`, { method: "POST" });
-  await reloadFinance();
 }
 
 /** @param {string} id */
 export async function stopAppointmentRecurrence(id) {
   await api(`/appointments/recurrences/${id}/stop`, { method: "POST" });
-  await reloadEvents();
 }
 
 /** @param {object} data */
@@ -325,6 +575,7 @@ export function markReady() {
 }
 
 export function resetSessionState() {
+  clearSessionCache();
   setState({
     events: [],
     cards: [],
