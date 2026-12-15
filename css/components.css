@@ -970,7 +970,8 @@
   color: var(--ink-faint);
 }
 
-.finance-summary {
+.finance-summary,
+.day-summary {
   display: grid;
   gap: var(--space-3);
   margin-bottom: var(--space-5);
@@ -1063,7 +1064,8 @@
     display: none;
   }
 
-  .finance-summary {
+  .finance-summary,
+  .day-summary {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 

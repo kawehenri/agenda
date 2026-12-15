@@ -2,6 +2,7 @@ import * as state from "./state.js";
 import { renderHeader } from "./ui/header.js";
 import { openEventModal } from "./ui/eventModal.js";
 import { confirmDialog } from "./ui/confirmDialog.js";
+import { askFinanceLaunch } from "./ui/financePrompt.js";
 import { showToast } from "./ui/toast.js";
 import { renderSearchResults } from "./ui/search.js";
 import { offerLocalImport, wireBackupControls } from "./ui/backup.js";
@@ -14,6 +15,7 @@ import { renderKanbanView } from "./views/kanbanView.js";
 import { renderFinanceView } from "./views/financeView.js";
 import { hideAuthScreen, openPasswordDialog, renderAuthScreen } from "./auth/authView.js";
 import { currentSession, onAuthChange, signOut } from "./auth/session.js";
+import { todayISO } from "./dateUtils.js";
 
 const headerEl = /** @type {HTMLElement} */ (document.getElementById("app-header"));
 const mainEl = /** @type {HTMLElement} */ (document.getElementById("app-main"));
@@ -24,6 +26,16 @@ const authScreen = /** @type {HTMLElement} */ (document.getElementById("auth-scr
 
 function findEvent(id) {
   return state.getState().events.find((event) => event.id === id) ?? null;
+}
+
+/**
+ * @param {{ title: string, dueDate: string }} source
+ */
+async function offerLaunch(source) {
+  const data = await askFinanceLaunch(source);
+  if (!data) return;
+  await state.createTransaction(data);
+  showToast("Lançamento pendente criado.");
 }
 
 function run(action) {
@@ -58,8 +70,18 @@ function openEdit(id) {
     event,
     onSave: (data) => {
       run(async () => {
+        const previous = findEvent(id);
         await state.updateEvent(id, data);
         showToast("Salvo.");
+        if (
+          data.status === "concluida" &&
+          previous &&
+          previous.status !== "concluida" &&
+          !data.finance &&
+          !previous.finance
+        ) {
+          await offerLaunch({ title: data.title || previous.title, dueDate: data.date || previous.date });
+        }
       });
     },
     onDelete: (deleteId) => {
@@ -88,7 +110,15 @@ function handlers() {
     onEdit: openEdit,
     onDelete: requestDelete,
     onToggle: (id) => {
-      run(() => state.toggleComplete(id));
+      run(async () => {
+        const event = findEvent(id);
+        if (!event) return;
+        const completing = event.status !== "concluida";
+        await state.toggleComplete(id);
+        if (completing && !event.finance) {
+          await offerLaunch({ title: event.title, dueDate: event.date });
+        }
+      });
     },
     onAdd: () => openCreate(),
     onSelectDate: (date) => {
@@ -105,6 +135,14 @@ function syncNav(view) {
     const value = /** @type {HTMLElement} */ (btn).dataset.view;
     btn.setAttribute("aria-current", value === view ? "page" : "false");
   });
+}
+
+/** @param {string} iso */
+function formatSync(iso) {
+  const date = new Date(iso);
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
 }
 
 function render() {
@@ -132,6 +170,10 @@ function render() {
   });
 
   syncNav(current.view);
+  const syncLabel = document.getElementById("sync-label");
+  if (syncLabel) {
+    syncLabel.textContent = current.lastSyncedAt ? `Sincronizado às ${formatSync(current.lastSyncedAt)}` : "";
+  }
 
   if (!current.ready) {
     mainEl.innerHTML = `<p class="empty-state__text">Carregando sua conta…</p>`;
@@ -206,7 +248,20 @@ function render() {
         });
       },
       onMove: (id, column, position) => {
-        run(() => state.updateCard(id, { column, position }));
+        run(async () => {
+          const card = state.getState().cards.find((item) => item.id === id);
+          const completing = column === "concluido" && card && card.column !== "concluido";
+          await state.updateCard(id, { column, position });
+          if (!completing || !card) return;
+          const linked = card.appointmentId
+            ? state.getState().events.find((event) => event.id === card.appointmentId)
+            : null;
+          if (linked?.finance) return;
+          await offerLaunch({
+            title: linked?.title || card.title,
+            dueDate: linked?.date || card.dueDate || todayISO(),
+          });
+        });
       },
       onDelete: (id) => {
         run(async () => {
@@ -262,7 +317,9 @@ function render() {
   } else {
     renderTodayView(viewRoot, {
       events: current.events,
+      cards: current.cards,
       transactions: current.transactions,
+      financeMonth: current.financeMonth,
       selectedDate: current.selectedDate,
       onEdit: h.onEdit,
       onDelete: h.onDelete,

@@ -3,13 +3,17 @@ import { renderTimeline } from "../ui/timeline.js";
 import { renderTaskList } from "../ui/taskList.js";
 import { renderUpcomingDays } from "../ui/upcomingDays.js";
 import { escapeHtml } from "../ui/toast.js";
-import { formatDisplayDate, todayISO } from "../dateUtils.js";
+import { addDaysISO, formatDisplayDate, todayISO } from "../dateUtils.js";
+
+const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
 /**
  * @param {HTMLElement} root
  * @param {{
  *  events: import('../storage/agendaStorage.js').AgendaEvent[],
+ *  cards: object[],
  *  transactions: object[],
+ *  financeMonth: string,
  *  selectedDate: string,
  *  onEdit: (id: string) => void,
  *  onDelete: (id: string) => void,
@@ -25,13 +29,19 @@ export function renderTodayView(root, ctx, now = new Date()) {
   const dayEvents = events.filter((e) => e.date === selectedDate);
   const today = todayISO();
   const overdue = events.filter((event) => event.status === "em_atraso");
+  const soon = events.filter((event) => {
+    const open = event.status === "pendente" || event.status === "em_andamento";
+    return open && event.date >= addDaysISO(today, 1) && event.date <= addDaysISO(today, 2);
+  });
   const dueMoney = (ctx.transactions || []).filter(
     (tx) => tx.status === "pendente" && tx.dueDate && tx.dueDate <= today
   );
-  const attention = renderAttention(overdue, dueMoney);
+  const attention = renderAttention(overdue, dueMoney, soon);
+  const summary = renderDaySummary(ctx, today);
   const hasAnyGlobal = events.length > 0;
+  const monthPending = pendingInMonth(ctx, today);
 
-  if (!hasAnyGlobal && overdue.length === 0 && dueMoney.length === 0) {
+  if (!hasAnyGlobal && overdue.length === 0 && dueMoney.length === 0 && soon.length === 0 && summary.empty && monthPending.length === 0) {
     root.innerHTML = `
       <div class="empty-state">
         <h2 class="empty-state__title">Sua agenda está vazia.</h2>
@@ -44,6 +54,7 @@ export function renderTodayView(root, ctx, now = new Date()) {
   }
 
   root.innerHTML = `
+    ${summary.html}
     ${attention}
     ${
       hasAnyGlobal
@@ -99,8 +110,57 @@ export function renderTodayView(root, ctx, now = new Date()) {
  * @param {object[]} overdue
  * @param {object[]} dueMoney
  */
-function renderAttention(overdue, dueMoney) {
-  if (overdue.length === 0 && dueMoney.length === 0) return "";
+/**
+ * @param {object} ctx
+ * @param {string} today
+ */
+function pendingInMonth(ctx, today) {
+  const month = ctx.financeMonth || today.slice(0, 7);
+  return (ctx.transactions || []).filter(
+    (tx) => tx.status === "pendente" && String(tx.dueDate || "").startsWith(month)
+  );
+}
+
+/**
+ * @param {object} ctx
+ * @param {string} today
+ */
+function renderDaySummary(ctx, today) {
+  const todayEvents = ctx.events.filter((event) => event.date === today && event.status !== "cancelada");
+  const doing = (ctx.cards || []).filter((card) => card.column === "em_andamento");
+  const pending = pendingInMonth(ctx, today);
+  const receber = pending.filter((tx) => tx.kind === "receita").reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
+  const pagar = pending.filter((tx) => tx.kind !== "receita").reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
+  const empty = todayEvents.length === 0 && doing.length === 0 && pending.length === 0;
+  const html = `
+    <section class="day-summary">
+      <article class="summary-card">
+        <p>Hoje</p>
+        <strong>${todayEvents.length}</strong>
+        <p class="summary-card__sub">${todayEvents.length === 1 ? "compromisso" : "compromissos"}</p>
+      </article>
+      <article class="summary-card">
+        <p>Em andamento</p>
+        <strong>${doing.length}</strong>
+        <p class="summary-card__sub">${doing.length === 1 ? "card" : "cards"}</p>
+      </article>
+      <article class="summary-card summary-card--balance">
+        <p>Pendências do mês</p>
+        <strong>${pending.length}</strong>
+        <p class="summary-card__sub">A receber ${brl.format(receber)} · A pagar ${brl.format(pagar)}</p>
+      </article>
+    </section>
+  `;
+  return { html, empty };
+}
+
+/**
+ * @param {object[]} overdue
+ * @param {object[]} dueMoney
+ * @param {object[]} soon
+ */
+function renderAttention(overdue, dueMoney, soon) {
+  if (overdue.length === 0 && dueMoney.length === 0 && soon.length === 0) return "";
   const events = overdue
     .map(
       (event) => `
@@ -127,6 +187,21 @@ function renderAttention(overdue, dueMoney) {
     <section class="attention">
       ${events ? `<div><p class="attention__title">Compromissos em atraso</p>${events}</div>` : ""}
       ${money ? `<div><p class="attention__title">Contas a quitar</p>${money}</div>` : ""}
+      ${
+        soon.length
+          ? `<div><p class="attention__title">Em breve</p>${soon
+              .map(
+                (event) => `
+        <button type="button" class="search-results__item" data-edit="${escapeHtml(event.id)}">
+          <span class="search-results__date">${escapeHtml(formatDisplayDate(event.date))}</span>
+          <span>${escapeHtml(event.title)}</span>
+          <span class="list-row__meta">Em breve</span>
+        </button>
+      `
+              )
+              .join("")}</div>`
+          : ""
+      }
     </section>
   `;
 }

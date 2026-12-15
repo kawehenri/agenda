@@ -15,6 +15,7 @@ import { todayISO } from "./dateUtils.js";
  *  financeMonth: string,
  *  searchQuery: string,
  *  userEmail: string,
+ *  lastSyncedAt: string | null,
  *  ready: boolean,
  * }} AppState
  */
@@ -35,6 +36,7 @@ let state = {
   financeMonth: currentMonth(),
   searchQuery: "",
   userEmail: "",
+  lastSyncedAt: null,
   ready: false,
 };
 
@@ -61,12 +63,17 @@ function setState(partial) {
   emit();
 }
 
+/** @param {Partial<AppState>} partial */
+function setSynced(partial) {
+  setState({ ...partial, lastSyncedAt: new Date().toISOString() });
+}
+
 export async function loadRemote() {
   const month = state.financeMonth;
   const [events, cards] = await Promise.all([api("/appointments"), api("/kanban/cards")]);
   const summary = await api(`/finance/summary?month=${month}`);
   const transactions = await api("/finance/transactions");
-  setState({
+  setSynced({
     events: /** @type {object[]} */ (events),
     cards: /** @type {object[]} */ (cards),
     transactions: /** @type {object[]} */ (transactions),
@@ -77,19 +84,19 @@ export async function loadRemote() {
 
 async function reloadEvents() {
   const events = /** @type {object[]} */ (await api("/appointments"));
-  setState({ events });
+  setSynced({ events });
 }
 
 async function reloadCards() {
   const cards = /** @type {object[]} */ (await api("/kanban/cards"));
-  setState({ cards });
+  setSynced({ cards });
 }
 
 async function reloadFinance() {
   const month = state.financeMonth;
   const summary = await api(`/finance/summary?month=${month}`);
   const transactions = await api("/finance/transactions");
-  setState({
+  setSynced({
     transactions: /** @type {object[]} */ (transactions),
     summary,
   });
@@ -247,5 +254,6 @@ export function resetSessionState() {
     ready: false,
     userEmail: "",
     searchQuery: "",
+    lastSyncedAt: null,
   });
 }
