@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Política de privacidade da Agenda." />
+    <meta name="theme-color" content="#f7f5f2" />
+    <title>Privacidade — Agenda</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,550;9..144,600&family=Source+Sans+3:wght@400;600;650;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/components.css" />
+    <style>
+      .privacy {
+        width: min(100% - 2rem, 42rem);
+        margin: 2.5rem auto 3.5rem;
+        background: var(--surface-strong);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-soft);
+        padding: 1.5rem 1.35rem 1.75rem;
+      }
+      .privacy h1 {
+        font-size: var(--fs-xl);
+        margin: 0.4rem 0 0.35rem;
+      }
+      .privacy h2 {
+        font-size: var(--fs-md);
+        margin: 1.4rem 0 0.4rem;
+      }
+      .privacy p,
+      .privacy li {
+        color: var(--ink-muted);
+      }
+      .privacy ul {
+        margin: 0.35rem 0 0;
+        padding-left: 1.15rem;
+      }
+      .privacy a {
+        color: var(--accent);
+      }
+      .privacy__mark {
+        font-size: var(--fs-xs);
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+      .privacy__meta {
+        font-size: var(--fs-sm);
+      }
+    </style>
+  </head>
+  <body>
+    <article class="privacy">
+      <p class="privacy__mark">Agenda</p>
+      <h1>Política de privacidade</h1>
+      <p class="privacy__meta">Atualizada em 17 de dezembro de 2026.</p>
+      <p>
+        Esta página explica quais dados a Agenda usa, para que servem e com quem eles
+        são compartilhados para o serviço funcionar.
+      </p>
+
+      <h2>Quem é responsável</h2>
+      <p>
+        A Agenda é um aplicativo pessoal de compromissos, kanban e contas a pagar e
+        receber. Pedidos sobre estes dados podem ser enviados para
+        <a href="mailto:kawehenri@gmail.com">kawehenri@gmail.com</a>.
+      </p>
+
+      <h2>Dados da conta</h2>
+      <p>Para entrar, a Agenda guarda:</p>
+      <ul>
+        <li>o e-mail da conta;</li>
+        <li>a senha, quando o acesso é por e-mail e senha, sob responsabilidade do Supabase Auth;</li>
+        <li>
+          no login com Google, o identificador da conta Google e o e-mail, nome e foto
+          que o Google envia no consentimento.
+        </li>
+      </ul>
+      <p>
+        A sessão fica no navegador para a pessoa continuar conectada. A Agenda não
+        recebe a senha da conta Google.
+      </p>
+
+      <h2>Dados que a pessoa cadastra</h2>
+      <p>Ficam ligados somente à conta de quem os criou:</p>
+      <ul>
+        <li>compromissos, horários, descrições, categorias, checklists e repetições;</li>
+        <li>cards do kanban, prazos e checklists;</li>
+        <li>lançamentos financeiros, valores, vencimentos, categorias e repetições.</li>
+      </ul>
+      <p>
+        Um backup antigo pode existir só neste navegador, na chave
+        <code>agenda_data_v1</code>, até a pessoa importar ou dispensar esse aviso.
+      </p>
+
+      <h2>Para que os dados são usados</h2>
+      <p>
+        Os dados servem para autenticar a pessoa, mostrar e salvar a agenda dela,
+        recuperar a senha e manter cada conta separada das outras. A Agenda não vende
+        esses dados e não os usa para anúncio.
+      </p>
+
+      <h2>Onde os dados ficam</h2>
+      <ul>
+        <li>o site é publicado no Render, em <a href="https://agenda-qvp3.onrender.com">agenda-qvp3.onrender.com</a>;</li>
+        <li>a API também roda no Render;</li>
+        <li>login e banco ficam no Supabase;</li>
+        <li>o login com Google passa pelo Google e pelo Supabase.</li>
+      </ul>
+      <p>
+        Esses serviços processam os dados só para hospedar e autenticar a Agenda.
+      </p>
+
+      <h2>Por quanto tempo</h2>
+      <p>
+        Os dados permanecem enquanto a conta existir. A pessoa pode exportar um backup
+        JSON pelo próprio aplicativo. Para pedir correção ou exclusão da conta e dos
+        dados, escreva para o e-mail de contato acima.
+      </p>
+
+      <h2>Alterações</h2>
+      <p>
+        Se esta política mudar, a data no topo desta página será atualizada.
+      </p>
+
+      <p><a href="./">Voltar para a Agenda</a></p>
+    </article>
+  </body>
+</html>

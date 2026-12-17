@@ -19,9 +19,17 @@ def _jwks_client(supabase_url: str) -> PyJWKClient:
     return client
 
 
+def expected_issuer(supabase_url: str) -> str:
+    base = supabase_url.strip().rstrip("/")
+    if not base:
+        raise HTTPException(status_code=401, detail="SUPABASE_URL não configurada para validar o token.")
+    return f"{base}/auth/v1"
+
+
 def decode_access_token(token: str) -> dict[str, Any]:
-    """Valida o JWT do Supabase Auth (JWKS assimétrico ou HS256 com JWT_SECRET)."""
+    """Valida o JWT do Supabase Auth: assinatura, emissor, audiência, exp e sub."""
     settings = get_settings()
+    issuer = expected_issuer(settings.supabase_url)
     try:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as exc:
@@ -30,16 +38,15 @@ def decode_access_token(token: str) -> dict[str, Any]:
     alg = str(header.get("alg") or "")
     try:
         if alg in ASYMMETRIC:
-            if not settings.supabase_url:
-                raise HTTPException(status_code=401, detail="SUPABASE_URL não configurada para validar o token.")
             signing_key = _jwks_client(settings.supabase_url).get_signing_key_from_jwt(token)
             payload = jwt.decode(
                 token,
                 signing_key.key,
                 algorithms=[alg],
                 audience="authenticated",
+                issuer=issuer,
                 leeway=10,
-                options={"require": ["exp", "sub"]},
+                options={"require": ["exp", "sub", "iss"]},
             )
         elif alg == "HS256":
             if not settings.jwt_secret:
@@ -49,8 +56,9 @@ def decode_access_token(token: str) -> dict[str, Any]:
                 settings.jwt_secret,
                 algorithms=["HS256"],
                 audience="authenticated",
+                issuer=issuer,
                 leeway=10,
-                options={"require": ["exp", "sub"]},
+                options={"require": ["exp", "sub", "iss"]},
             )
         else:
             raise HTTPException(status_code=401, detail="Algoritmo de assinatura do token não suportado.")

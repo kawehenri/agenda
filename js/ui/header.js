@@ -11,9 +11,10 @@ import { escapeHtml } from "./toast.js";
  *  onAdd: () => void,
  *  onLogout: () => void,
  *  onPassword: () => void,
+ *  onAccounts: () => void,
  * }} opts
  */
-export function renderHeader(el, { selectedDate, userEmail, showAdd, onToday, onAdd, onLogout, onPassword }) {
+export function renderHeader(el, { selectedDate, userEmail, showAdd, onToday, onAdd, onLogout, onPassword, onAccounts }) {
   const isToday = selectedDate === todayISO();
   const weekday = formatWeekday(selectedDate);
   const longDate = formatLongDate(selectedDate);
@@ -27,6 +28,7 @@ export function renderHeader(el, { selectedDate, userEmail, showAdd, onToday, on
         }</p>
       </div>
       <div class="app-header__actions">
+        <button type="button" class="btn btn--ghost" data-action="accounts">Contas</button>
         <button type="button" class="btn btn--ghost" data-action="password">Senha</button>
         <button type="button" class="btn btn--ghost" data-action="logout">Sair</button>
         ${isToday ? "" : `<button type="button" class="btn btn--ghost" data-action="today">Hoje</button>`}
@@ -39,4 +41,5 @@ export function renderHeader(el, { selectedDate, userEmail, showAdd, onToday, on
   el.querySelector('[data-action="add"]')?.addEventListener("click", onAdd);
   el.querySelector('[data-action="logout"]')?.addEventListener("click", onLogout);
   el.querySelector('[data-action="password"]')?.addEventListener("click", onPassword);
+  el.querySelector('[data-action="accounts"]')?.addEventListener("click", onAccounts);
 }

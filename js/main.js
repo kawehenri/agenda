@@ -15,7 +15,7 @@ import { renderCalendarView } from "./views/calendarView.js";
 import { renderListView } from "./views/listView.js";
 import { renderKanbanView } from "./views/kanbanView.js";
 import { renderFinanceView } from "./views/financeView.js";
-import { hideAuthScreen, openPasswordDialog, renderAuthScreen } from "./auth/authView.js";
+import { hideAuthScreen, openAccountsDialog, openPasswordDialog, renderAuthScreen } from "./auth/authView.js";
 import { currentSession, onAuthChange, signOut } from "./auth/session.js";
 import { todayISO } from "./dateUtils.js";
 
@@ -233,6 +233,11 @@ function render() {
       });
     },
     onPassword: () => openPasswordDialog(),
+    onAccounts: () => {
+      openAccountsDialog().catch((err) => {
+        showToast(err instanceof Error ? err.message : "Não foi possível abrir as contas.", "warn");
+      });
+    },
   });
 
   syncNav(current.view);
